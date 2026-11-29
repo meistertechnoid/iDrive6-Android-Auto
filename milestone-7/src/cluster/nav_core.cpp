@@ -3,6 +3,7 @@
 #include "cluster/nav_core.hpp"
 #include "cluster/hud6wb_config.hpp"
 #include "cluster/hud6wb_display.hpp"
+#include "cluster/hud6wb_demo.hpp"
 #include "nbt_env.hpp"
 #include "nbt_paths.hpp"
 
@@ -403,7 +404,7 @@ KombiNav::KombiNav()
       watch_pid_(-1), watch_fd_(-1),
       watch_thread_(false), watch_spawned_(-1e9), watch_failed_logged_(false), watch_fp_(NULL),
       watch_method_(-1), watch_method_logged_(-1), graph_(NULL), client_(NULL), terminal_(NULL), shadow_(false),
-      sixwb_(false),
+      sixwb_(false), demo_active_(false), demo_failed_(false), demo_since_(0),
       stopHint_(""), stale_shown_(false), display_(NULL), core_(NULL) {
     pthread_mutex_init(&mu_, NULL);
     pthread_mutex_init(&watch_mu_, NULL);
@@ -773,6 +774,23 @@ void KombiNav::worker() {
 }
 
 void KombiNav::tick(double now) {
+    const bool demo = sixwb_ && access("/dev/shmem/nbt-6wb-test", F_OK) == 0;
+    if (demo != demo_active_) {
+        if (display_->factoryActive()) core_->yieldToFactory();
+        else core_->clear("6WB test mode changed");
+        core_->resetStop();
+        demo_active_ = demo;
+        demo_since_ = now;
+        demo_failed_ = false;
+        Settings effective = settings_;
+        if (demo) {
+            effective.lanes = true;
+            effective.hud_bar = true;
+            effective.approach = kApproachOff;
+        }
+        core_->setSettings(effective);
+        printf("[6WBTest] %s\n", demo ? "enabled" : "disabled");
+    }
     if (stale_shown_ && display_->ready()) {
         stale_shown_ = false;
         if (!core_->shown() && !core_->sentAny()) {    // else our own picture has replaced it already
@@ -810,7 +828,7 @@ void KombiNav::tick(double now) {
         }
     }
     markShown(pictureMayBeShown());
-    if (!enabled_ && !media_enabled_) return;
+    if (!enabled_ && !media_enabled_ && !demo) return;
     if (yield_enabled_) startWatch(now);
 
     NavMessages m;
@@ -825,7 +843,7 @@ void KombiNav::tick(double now) {
     if (media_enabled_) playing = now_playing_;
     pthread_mutex_unlock(&mu_);
 
-    if (ended) {
+    if (ended && !demo) {
         if (core_->shown() || core_->sentAny()) core_->clear("Android Auto session ended");
         core_->resetStop();
         disabled_session_ = false;
@@ -836,14 +854,14 @@ void KombiNav::tick(double now) {
         markShown(pictureMayBeShown());
         return;
     }
-    if (disabled_session_ || now < backoff_until_) return;
+    if (!demo && (disabled_session_ || now < backoff_until_)) return;
 
     bool guidance = enabled_ && m.guidanceActive();   // with the arrows off, only the idle text is ours
     bool factory = false;
     if (yield_enabled_) {
         pthread_mutex_lock(&watch_mu_);
         factory = watch_.active();
-        if (factory && guidance && m.has_status && !prev_guidance_) {
+        if (!demo && factory && guidance && m.has_status && !prev_guidance_) {
             watch_.release();
             factory = false;
             printf("[KombiNav] iDrive-route yield released: new Android Auto route\n");
@@ -857,6 +875,18 @@ void KombiNav::tick(double now) {
     if (factory) {
         core_->yieldToFactory();
         markShown(false, true);
+        return;
+    }
+    if (demo) {
+        if (demo_failed_) return;
+        const unsigned scene = static_cast<unsigned>((now - demo_since_) / 5.0);
+        const NavView test = demo6wbScene(scene);
+        core_->step(&test, now);
+        if (core_->stopped() != Core::kRunning) {
+            demo_failed_ = true;
+            printf("[6WBTest] display failed; disable and enable to retry\n");
+        }
+        markShown(pictureMayBeShown());
         return;
     }
     NavView v;
