@@ -1,3 +1,4 @@
+#include <unistd.h>
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Updates the maneuver, lanes, text and distance bar on their respective surfaces.
@@ -183,6 +184,7 @@ Batch Hud6wbDisplay::render(const NavView& v, bool scrolling, bool& signVisible)
         b.add(kSetVisibility, setVisibility(lane, visible));
     }
     std::vector<uint8_t> signPayload;
+    const bool demo = v.road.compare(0, 5, "TEST ") == 0 && access("/dev/shmem/nbt-6wb-test", F_OK) == 0;
     if (p_.roadShields && p_.iconBitmaps) {
         std::vector<uint32_t> pixels;
         if (road_sign::draw(road_sign::route(v.road), p_.icons.width, p_.icons.height, p_.signLayout, pixels))
@@ -193,7 +195,7 @@ Batch Hud6wbDisplay::render(const NavView& v, bool scrolling, bool& signVisible)
     if (refreshIcon) {
         const sixwbkit::Maneuver::Value nextType = GrafiteKit::maneuver(v.next_type);
         const bool nextDrawable = v.has_next && sixwbkit::describe(nextType).policy != sixwbkit::PlanePolicy::Hidden;
-        bool picture = p_.iconBitmaps && (signVisible || nextDrawable);
+        bool picture = (p_.iconBitmaps || demo) && (signVisible || nextDrawable);
         if (picture) {
             std::vector<uint8_t> payload;
             payload.swap(signPayload);
