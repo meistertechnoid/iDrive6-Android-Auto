@@ -2756,6 +2756,30 @@ bool guardedByOverlay(const char* what) {
     return false;
 }
 
+// Volatile test switch shared with the existing daemon worker.
+bool on6wbTestEnable(void*, const bmw::Parcel&) {
+    if (g_stopPid || guardedByOverlay("6WB test")) return true;
+    char profile[24];
+    if (strcmp(nbt::clusterProfile(profile, sizeof(profile)), "6wb")) {
+        alog("6WB test refused: select the 6WB cluster profile first");
+        return true;
+    }
+    FILE* f = fopen("/dev/shmem/nbt-6wb-test", "w");
+    if (!f) { alog("6WB test: cannot create switch"); return true; }
+    fclose(f);
+    if (!readDaemonState(true).pid) {
+        bootGuardReset("6WB test");
+        if (launchDaemon() <= 0) unlink("/dev/shmem/nbt-6wb-test");
+    }
+    alog("6WB test requested");
+    return true;
+}
+bool on6wbTestDisable(void*, const bmw::Parcel&) {
+    unlink("/dev/shmem/nbt-6wb-test");
+    alog("6WB test disabled");
+    return true;
+}
+
 bool onStartRow(void*, const bmw::Parcel&) {
     alog("menu: Start (raAction %u)", kActStart);
     if (g_stopPid) { alog("start ignored: a stop/restart is in progress"); return true; }
@@ -2985,6 +3009,8 @@ void addAction(bmw::PluginApp* self, unsigned id, bool (*stub)(void*, const bmw:
 }
 
 bool appOnInit(bmw::PluginApp* self) {
+    addAction(self, 601, &on6wbTestEnable);
+    addAction(self, 602, &on6wbTestDisable);
     addAction(self, kEntryAction, &onEntryAction);
     addAction(self, kActStart, &onStartRow);
     addAction(self, kActStop, &onStopRow);
