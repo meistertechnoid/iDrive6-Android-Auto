@@ -171,6 +171,8 @@ LANG_TEXTS.setdefault("ru", {})[409] = "Прокрутка названий ул
 LANG_TEXTS.setdefault("ru", {})[409] = "Прокрутка названий улиц (6WB)"
 LANG_TEXTS["es-US"] = LANG_TEXTS["es-ES"]
 LANG_TEXTS["fr-CA"] = LANG_TEXTS["fr-FR"]
+TEXTS.update({601: "6WB Display Test", 602: "Enable", 603: "Disable"})
+LANG_TEXTS.setdefault("ru", {}).update({601: "Тест дисплея 6WB", 602: "Включить", 603: "Выключить"})
 with zipfile.ZipFile(os.path.join(HERE, "NbtAad_ALL_Texts.zip"), "w", zipfile.ZIP_DEFLATED) as z:
     for lang, langname in LANGS.items():
         texts = dict(TEXTS)
