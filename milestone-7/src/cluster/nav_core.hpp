@@ -268,6 +268,8 @@ private:
     hudterm::HudTerminal* terminal_; // 6WA / 6WB
     bool shadow_;                    // NBT_HUDTERM=log
     bool sixwb_;
+    bool demo_active_, demo_failed_;
+    double demo_since_;
     std::string shown_file_;
     std::string target_;             // for the log: what the driver talks to
     const char* stopHint_;           // for the log: why a driver may stop for the session
