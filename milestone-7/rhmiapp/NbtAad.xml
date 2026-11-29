@@ -415,4 +415,30 @@
       </hmiState>
     </hmiStates>
   </pluginApp>
+  <pluginApp applicationType="Custom" applicationWeight="198" entryButtonFocusID="32754" insertAfterFocusID="32753" insertStateID="20" text="6WB Display Test">
+    <comment/>
+    <entryButton action="600" id="610" model="611" imageModel="612" previewModel="613">
+      <properties/>
+    </entryButton>
+    <actions>
+      <hmiAction id="600" target="620"/>
+      <raAction id="601"/>
+      <raAction id="602"/>
+    </actions>
+    <models>
+      <textIdModel id="611" textId="601"><synonyms/></textIdModel>
+      <imageIdModel id="612" imageId="55001"/>
+      <raPreviewModel id="613" modelType="StatePreview" previewState="620"/>
+      <textIdModel id="614" textId="602"><synonyms/></textIdModel>
+      <textIdModel id="615" textId="603"><synonyms/></textIdModel>
+    </models>
+    <hmiStates>
+      <hmiState id="620" text="6WB Display Test" textModel="611">
+        <components>
+          <button action="601" id="621" model="614" text="Enable"/>
+          <button action="602" id="622" model="615" text="Disable"/>
+        </components>
+      </hmiState>
+    </hmiStates>
+  </pluginApp>
 </pluginApps>
