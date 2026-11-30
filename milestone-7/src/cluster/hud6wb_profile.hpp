@@ -21,13 +21,12 @@ struct Bmw6wbProfile {
     uint16_t bar;
     uint32_t vectorTx, barRangeMetres;
     size_t maxBitmapBytes;
-    size_t streetScrollWidth;
     bool roadShields, iconBitmaps;
     Rect nextGlyph;
     road_sign::Layout signLayout;
     Bmw6wbProfile()
         : base(), main(0x1f, 0x20, 221, 158), icons(0x18, 0x19, 305, 44), lanes(0x23, 0x24, 283, 40), iconHandle(0),
-          bar(0x35), vectorTx(4), barRangeMetres(500), maxBitmapBytes(4096), streetScrollWidth(24),
+          bar(0x35), vectorTx(4), barRangeMetres(500), maxBitmapBytes(4096),
           roadShields(false), iconBitmaps(false) {
         Rect next = {0, 0, 304, 43};
         nextGlyph = next;

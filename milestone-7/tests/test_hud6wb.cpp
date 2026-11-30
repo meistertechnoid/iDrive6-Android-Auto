@@ -50,67 +50,44 @@ std::vector<uint8_t> streetOnWire(const Batch& b, uint16_t handle) {
     return std::vector<uint8_t>();
 }
 
-void streetScroll() {
-    setenv("NBT_6WB_STREET_SCROLL", "1", 1);
+void staticStreetName() {
     RecordingPort port;
     Bmw6wbProfile profile;
-    profile.streetScrollWidth = 4;
     const uint16_t h = profile.base.street;
     kombinav::Hud6wbDisplay display(port, profile, false);
     kombinav::NavView v;
     v.aa_type = 8;
-    v.road = "А😀е́БВГ";
+    v.road = "А😀е́БВГ — очень длинное название улицы";
     v.dist_text = "350";
     v.aa_unit = 1;
     assert(display.showManeuver(v, 0, true, true) == kombinav::ClusterDisplay::kOk);
-    assert(streetOnWire(port.batches.back(), h) == unicodeText(h, "А😀е́Б", 255));
-    assert(display.keepUp(v, 0.25) == kombinav::ClusterDisplay::kOk);
-    assert(display.keepUp(v, 1.5) == kombinav::ClusterDisplay::kOk && port.batches.size() == 1);
-    port.idle = false;
-    assert(display.keepUp(v, 2) == kombinav::ClusterDisplay::kOk && port.batches.size() == 1);
-    assert(display.keepUp(v, 20) == kombinav::ClusterDisplay::kOk && port.batches.size() == 1);
-    port.idle = true;
-    assert(display.keepUp(v, 21) == kombinav::ClusterDisplay::kOk && port.batches.size() == 2);
-    assert(port.batches.back().calls.size() == 1);
-    assert(streetOnWire(port.batches.back(), h) == unicodeText(h, "😀е́БВ", 255));
-    assert(display.keepUp(v, 21.25) == kombinav::ClusterDisplay::kOk && port.batches.size() == 2);
-    assert(display.keepUp(v, 21.5) == kombinav::ClusterDisplay::kOk && port.batches.size() == 3);
-    assert(streetOnWire(port.batches.back(), h) == unicodeText(h, "е́БВГ", 255));
-    assert(display.keepUp(v, 22) == kombinav::ClusterDisplay::kOk && port.batches.size() == 3);
-    assert(display.keepUp(v, 23) == kombinav::ClusterDisplay::kOk && port.batches.size() == 4);
-    assert(streetOnWire(port.batches.back(), h) == unicodeText(h, "А😀е́Б", 255));
-
-    setenv("NBT_6WB_STREET_SCROLL", "0", 1);
-    assert(display.keepUp(v, 23.25) == kombinav::ClusterDisplay::kOk && port.batches.size() == 5);
-    assert(streetOnWire(port.batches.back(), h) == unicodeText(h, v.road, 255));
-    assert(display.keepUp(v, 26) == kombinav::ClusterDisplay::kOk && port.batches.size() == 5);
-    setenv("NBT_6WB_STREET_SCROLL", "1", 1);
-    assert(display.keepUp(v, 26.25) == kombinav::ClusterDisplay::kOk && port.batches.size() == 6);
-    assert(streetOnWire(port.batches.back(), h) == unicodeText(h, "А😀е́Б", 255));
+    assert(streetOnWire(port.batches.back(), h) == unicodeText(h, v.road, profile.base.streetChars));
+    const size_t initialBatches = port.batches.size();
+    assert(display.keepUp(v, 2) == kombinav::ClusterDisplay::kOk);
+    assert(display.keepUp(v, 21) == kombinav::ClusterDisplay::kOk);
+    assert(port.batches.size() == initialBatches);
 
     v.road = "Лес";
-    assert(display.showManeuver(v, 26.5, true, false) == kombinav::ClusterDisplay::kOk);
-    assert(streetOnWire(port.batches.back(), h) == unicodeText(h, v.road, 255));
-    assert(display.keepUp(v, 27) == kombinav::ClusterDisplay::kOk);
-    assert(display.keepUp(v, 30) == kombinav::ClusterDisplay::kOk && port.batches.size() == 7);
-    assert(display.clear(NULL));
-    assert(display.keepUp(v, 31) == kombinav::ClusterDisplay::kOk && port.batches.size() == 8);
+    assert(display.showManeuver(v, 22, false, false) == kombinav::ClusterDisplay::kOk);
+    assert(port.batches.size() == initialBatches + 1);
+    assert(streetOnWire(port.batches.back(), h) == unicodeText(h, v.road, profile.base.streetChars));
 
     profile.roadShields = profile.iconBitmaps = true;
     profile.signLayout.spaces = 2;
-    profile.streetScrollWidth = 6;
     RecordingPort shieldPort;
     kombinav::Hud6wbDisplay shieldDisplay(shieldPort, profile, false);
-    v.road = "A1 Проспект";
+    v.road = "A1 Проспект Очень Длинного Названия";
+    const std::vector<uint8_t> expected = unicodeText(h, "  " + v.road, profile.base.streetChars);
     assert(shieldDisplay.showManeuver(v, 0, true, true) == kombinav::ClusterDisplay::kOk);
-    assert(streetOnWire(shieldPort.batches.back(), h) == unicodeText(h, "  A1 П", 255));
-    assert(shieldDisplay.keepUp(v, 0.25) == kombinav::ClusterDisplay::kOk);
-    assert(shieldDisplay.keepUp(v, 1.75) == kombinav::ClusterDisplay::kOk);
-    assert(streetOnWire(shieldPort.batches.back(), h) == unicodeText(h, "  1 Пр", 255));
+    assert(streetOnWire(shieldPort.batches.back(), h) == expected);
+    const size_t shieldBatches = shieldPort.batches.size();
+    assert(shieldDisplay.keepUp(v, 20) == kombinav::ClusterDisplay::kOk);
+    assert(shieldPort.batches.size() == shieldBatches);
+
     ++shieldPort.generation;
-    assert(shieldDisplay.keepUp(v, 2) == kombinav::ClusterDisplay::kOk);
-    assert(streetOnWire(shieldPort.batches.back(), h) == unicodeText(h, "  A1 П", 255));
-    unsetenv("NBT_6WB_STREET_SCROLL");
+    assert(shieldDisplay.keepUp(v, 21) == kombinav::ClusterDisplay::kOk);
+    assert(shieldPort.batches.size() > shieldBatches);
+    assert(streetOnWire(shieldPort.batches.back(), h) == expected);
 }
 
 void transport() {
@@ -258,7 +235,7 @@ void navigation(bool shadow) {
 
 int main() {
     transport();
-    streetScroll();
+    staticStreetName();
     navigation(false);
     navigation(true);
     puts("BMW 6WB navigation and HUDTerminal dispatch passed");

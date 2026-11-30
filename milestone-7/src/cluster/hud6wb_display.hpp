@@ -36,10 +36,8 @@ class Hud6wbDisplay : public ClusterDisplay {
     Result health();
     bool canDraw();
     bool submit(const hudterm::Batch& b);
-    hudterm::Batch render(const NavView& v, bool scrolling, bool& signVisible) const;
-    std::vector<uint8_t> streetText(const std::string& road, bool signVisible, bool scrolling, size_t offset,
-                                    bool* atEnd = NULL) const;
-    Result scrollStreet(double now);
+    hudterm::Batch render(const NavView& v, bool& signVisible) const;
+    std::vector<uint8_t> streetText(const std::string& road, bool signVisible) const;
     void log(const std::string& s) const;
     hudterm::GrafiteKit kit_;
     hudterm::Port& port_;
@@ -58,10 +56,7 @@ class Hud6wbDisplay : public ClusterDisplay {
     NavView queuedView_;
     size_t queuedCall_;
     bool kitErrorLogged_;
-    bool queuedScroll_, queuedSign_, streetScrolling_, streetSign_, streetAtEnd_;
-    size_t streetOffset_;
-    double streetDue_;
-    std::vector<uint8_t> streetShown_;
+    bool queuedSign_, streetSign_;
 };
 } // namespace kombinav
 } // namespace nbt

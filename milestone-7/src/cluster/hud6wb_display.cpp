@@ -6,29 +6,12 @@
 #include "cluster/hud6wb_codec.hpp"
 #include "cluster/grafite_oro/miniature_raster.hpp"
 #include "cluster/hud6wa_display.hpp"
-#include "nbt_env.hpp"
 #include <stdio.h>
-#include <stdlib.h>
-#include <math.h>
 #include <algorithm>
 namespace nbt {
 namespace kombinav {
 using namespace hudterm;
 namespace {
-const double kStreetHoldSeconds = 1.5;
-const double kStreetStepSeconds = 0.5;
-
-bool streetScrollEnabled() {
-    const int forced = envFlag("NBT_6WB_STREET_SCROLL");
-    return forced < 0 ? flagSet(k6wbStreetScrollFlagName) : forced == 1;
-}
-
-bool continuesStreetCharacter(uint16_t u) {
-    return (u >= 0xdc00 && u <= 0xdfff) || (u >= 0x0300 && u <= 0x036f) ||
-           (u >= 0x0483 && u <= 0x0489) || (u >= 0x1ab0 && u <= 0x1aff) ||
-           (u >= 0x1dc0 && u <= 0x1dff) || (u >= 0x20d0 && u <= 0x20ff) ||
-           (u >= 0xfe00 && u <= 0xfe0f) || (u >= 0xfe20 && u <= 0xfe2f) || u == 0x200d;
-}
 uint16_t other(uint16_t v, const Surface& s) {
     return v == s.a ? s.b : s.a;
 }
@@ -41,8 +24,7 @@ Batch errorBatch(const char* why) {
 Hud6wbDisplay::Hud6wbDisplay(Port& port, const Bmw6wbProfile& p, bool shadow, const GrafiteKit& kit)
     : kit_(kit), port_(port), p_(p), shadow_(shadow), sent_(false), fresh_(true), dirty_(false), shownLanes_(true),
       epoch_(port.epoch()), mainVisible_(p.main.b), laneVisible_(p.lanes.b), iconVisible_(p.icons.b), log_(NULL),
-      user_(NULL), queuedCall_(0), kitErrorLogged_(false), queuedScroll_(false), queuedSign_(false),
-      streetScrolling_(false), streetSign_(false), streetAtEnd_(false), streetOffset_(0), streetDue_(0) {}
+      user_(NULL), queuedCall_(0), kitErrorLogged_(false), queuedSign_(false), streetSign_(false) {}
 void Hud6wbDisplay::log(const std::string& s) const {
     if (log_) log_(s.c_str(), user_);
 }
@@ -55,7 +37,6 @@ ClusterDisplay::Result Hud6wbDisplay::health() {
         dirty_ = true;
         queuedPicture_ = Batch();
         queuedCall_ = 0;
-        streetShown_.clear();
         mainVisible_ = p_.main.b;
         laneVisible_ = p_.lanes.b;
         iconVisible_ = p_.icons.b;
@@ -111,38 +92,12 @@ bool Hud6wbDisplay::sameManeuver(const NavView& v, double) {
     return !queuedPicture_.calls.empty() || dirty_ || v.road != shown_.road || mainChanged(v) || iconChanged(v) ||
            (settings_.lanes && v.lanes != shown_.lanes) || shownLanes_ != settings_.lanes;
 }
-std::vector<uint8_t> Hud6wbDisplay::streetText(const std::string& road, bool signVisible, bool scrolling,
-                                              size_t offset, bool* atEnd) const {
+std::vector<uint8_t> Hud6wbDisplay::streetText(const std::string& road, bool signVisible) const {
     const size_t cap = p_.base.streetChars;
-    const size_t spaces = signVisible ? std::min<size_t>(p_.signLayout.spaces, cap - 1) : 0;
-    const std::vector<uint8_t> text =
-        unicodeText(p_.base.street, road_sign::street(road, signVisible, p_.signLayout, cap), cap);
-    if (atEnd) *atEnd = true;
-    if (!scrolling || p_.streetScrollWidth <= spaces) return text;
-
-    // Skip the handle, encoding and fixed shield padding. Keep UTF-16 pairs and combining marks together.
-    const size_t first = 3 + spaces * 2;
-    const size_t end = text.size() - 2;
-    std::vector<size_t> boundaries;
-    uint16_t previous = 0;
-    for (size_t i = first; i < end; i += 2) {
-        const uint16_t unit = rdBe16(&text[i]);
-        if (i == first || (previous != 0x200d && !continuesStreetCharacter(unit))) boundaries.push_back(i);
-        previous = unit;
-    }
-    const size_t width = p_.streetScrollWidth - spaces;
-    if (boundaries.size() <= width) return text;
-    const size_t last = boundaries.size() - width;
-    offset = std::min(offset, last);
-    if (atEnd) *atEnd = offset == last;
-    boundaries.push_back(end);
-    std::vector<uint8_t> frame(text.begin(), text.begin() + first);
-    frame.insert(frame.end(), text.begin() + boundaries[offset], text.begin() + boundaries[offset + width]);
-    putBe16(frame, 0);
-    return frame;
+    return unicodeText(p_.base.street, road_sign::street(road, signVisible, p_.signLayout, cap), cap);
 }
 
-Batch Hud6wbDisplay::render(const NavView& v, bool scrolling, bool& signVisible) const {
+Batch Hud6wbDisplay::render(const NavView& v, bool& signVisible) const {
     Batch b("6wb-guidance", false);
     KitBarState bar = kitBarState(v, p_.barRangeMetres);
     bar.visible = bar.visible && settings_.hud_bar;
@@ -228,7 +183,7 @@ Batch Hud6wbDisplay::render(const NavView& v, bool scrolling, bool& signVisible)
         b.add(kSetVisibility, setVisibility(icon, picture));
     }
     if (fresh_ || v.road != shown_.road || signVisible != streetSign_)
-        b.add(kTextareaSetText, streetText(v.road, signVisible, scrolling, 0));
+        b.add(kTextareaSetText, streetText(v.road, signVisible));
     std::string dist = v.dist_text == "-" ? "" : v.dist_text, oldDist = shown_.dist_text == "-" ? "" : shown_.dist_text;
     for (size_t i = 0; i < dist.size(); ++i)
         if (dist[i] == ',') dist[i] = '.';
@@ -270,13 +225,7 @@ void Hud6wbDisplay::remember(const NavView& v, const Batch& b) {
         }
     for (size_t i = 0; i < b.calls.size(); ++i) {
         const Call& c = b.calls[i];
-        if (c.fkt == kTextareaSetText && c.handle() == p_.base.street) {
-            streetShown_ = c.payload;
-            streetSign_ = queuedSign_;
-            streetScrolling_ = queuedScroll_;
-            streetOffset_ = 0;
-            streetDue_ = 0;
-        }
+        if (c.fkt == kTextareaSetText && c.handle() == p_.base.street) streetSign_ = queuedSign_;
         if (c.fkt == kSetVisibility && c.payload.size() == 3 && c.payload[2] &&
             (c.handle() == p_.icons.a || c.handle() == p_.icons.b))
             iconVisible_ = c.handle();
@@ -295,9 +244,8 @@ ClusterDisplay::Result Hud6wbDisplay::showManeuver(const NavView& v, double, boo
         return kOk;
     }
     if (queuedPicture_.calls.empty()) {
-        queuedScroll_ = streetScrollEnabled();
         queuedSign_ = false;
-        Batch b = render(v, queuedScroll_, queuedSign_);
+        Batch b = render(v, queuedSign_);
         if (b.label.find("6wb-kit-error:") == 0) {
             if (!kitErrorLogged_) {
                 char detail[192];
@@ -314,7 +262,7 @@ ClusterDisplay::Result Hud6wbDisplay::showManeuver(const NavView& v, double, boo
             b.add(kSetVisibility, setVisibility(p_.icons.a, false));
             b.add(kSetVisibility, setVisibility(p_.icons.b, false));
             queuedSign_ = false;
-            b.add(kTextareaSetText, streetText(v.road, false, queuedScroll_, 0));
+            b.add(kTextareaSetText, streetText(v.road, false));
             b.add(kTextareaSetText,
                   unicodeText(p_.base.distance, v.dist_text == "-" ? "" : v.dist_text, p_.base.distanceChars));
             b.add(kTextareaSetText, unicodeText(p_.base.unit, v.dist_text == "-" ? "" : hudUnitText(v.aa_unit), 3));
@@ -362,39 +310,9 @@ ClusterDisplay::Result Hud6wbDisplay::keepUp(const NavView& v, double now) {
     if (!queuedPicture_.calls.empty() || dirty_ || fresh_ || !v.sameDistance(shown_) ||
         v.has_step_m != shown_.has_step_m || (settings_.hud_bar && v.has_step_m && v.step_m != shown_.step_m))
         return showManeuver(v, now, false, false);
-    return scrollStreet(now);
-}
-
-ClusterDisplay::Result Hud6wbDisplay::scrollStreet(double now) {
-    if (streetShown_.empty()) return kOk;
-    const bool scrolling = streetScrollEnabled();
-    if (!scrolling && !streetScrolling_) return kOk;
-    if (!canDraw()) return kOk;
-
-    size_t offset = 0;
-    bool atEnd = false;
-    if (scrolling == streetScrolling_) {
-        if (!streetDue_) {
-            streetText(shown_.road, streetSign_, true, 0, &streetAtEnd_);
-            streetDue_ = now + kStreetHoldSeconds;
-        }
-        if ((streetOffset_ == 0 && streetAtEnd_) || now < streetDue_) return kOk;
-        if (!streetAtEnd_) offset = streetOffset_ + 1;
-    }
-
-    const std::vector<uint8_t> text = streetText(shown_.road, streetSign_, scrolling, offset, &atEnd);
-    if (text != streetShown_) {
-        Batch b("6wb-street-scroll");
-        b.add(kTextareaSetText, text);
-        if (!submit(b)) return health();
-        streetShown_ = text;
-    }
-    streetScrolling_ = scrolling;
-    streetAtEnd_ = atEnd;
-    streetOffset_ = offset;
-    streetDue_ = now + ((offset == 0 || atEnd) ? kStreetHoldSeconds : kStreetStepSeconds);
     return kOk;
 }
+
 Batch Hud6wbDisplay::clearBatch() const {
     Batch b("6wb-clear", true, kSlotAll);
     b.add(kSetVisibility, setVisibility(p_.base.frame, false));
@@ -410,7 +328,6 @@ Batch Hud6wbDisplay::clearBatch() const {
     return b;
 }
 bool Hud6wbDisplay::clear(std::string* detail) {
-    streetShown_.clear();
     queuedPicture_ = Batch();
     queuedCall_ = 0;
     if (shadow_) return submit(clearBatch());
@@ -423,7 +340,6 @@ bool Hud6wbDisplay::clear(std::string* detail) {
     return true;
 }
 void Hud6wbDisplay::forget() {
-    streetShown_.clear();
     sent_ = false;
     fresh_ = true;
     dirty_ = true;

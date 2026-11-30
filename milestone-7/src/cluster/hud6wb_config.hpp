@@ -47,7 +47,6 @@ inline void configure6wb(Bmw6wbProfile& p) {
     p.signLayout.height = sixwbNumber("NBT_6WB_SHIELD_HEIGHT", p.signLayout.height, 7, p.icons.height);
     p.signLayout.spaces = sixwbNumber("NBT_6WB_SHIELD_SPACES", p.signLayout.spaces, 0, 40);
     p.base.streetChars = sixwbNumber("NBT_6WB_STREET_CHARS", p.base.streetChars, 1, kMaxExtendedUtf16Units);
-    p.streetScrollWidth = sixwbNumber("NBT_6WB_STREET_SCROLL_WIDTH", p.streetScrollWidth, 8, kMaxExtendedUtf16Units);
     p.base.distanceChars = sixwbNumber("NBT_6WB_DISTANCE_CHARS", p.base.distanceChars, 1, 8);
     // To move the central artwork down, increase Y and keep Y + height within the main buffer.
     // Чтобы опустить большой манёвр, увеличьте Y так, чтобы Y + высота помещались в основном буфере.

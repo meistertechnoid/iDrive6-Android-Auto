@@ -2622,19 +2622,6 @@ bool onVersionFocus(void* /*app*/, const bmw::Parcel& /*p*/) { showVersions(g_ru
 
 bool g_hudCyrillicShown = false;
 void showHudCyrillic(bmw::PluginApp* app);
-bool g_6wbStreetScrollShown = false;
-const unsigned kAct6wbStreetScroll = 485;
-const unsigned k6wbStreetScrollModel = 490;
-
-void show6wbStreetScroll(bmw::PluginApp* app) {
-    app->updateModel(k6wbStreetScrollModel, nbt::flagSet(nbt::k6wbStreetScrollFlagName));
-    g_6wbStreetScrollShown = true;
-}
-bool on6wbStreetScrollToggle(void*, const bmw::Parcel&) {
-    flipFlag(nbt::k6wbStreetScrollFlagName, "6WB street scroll", false);
-    if (g_app) show6wbStreetScroll(g_app);
-    return true;
-}
 
 void statusRunBody(bmw::PluginApp* app);
 
@@ -2670,7 +2657,6 @@ void statusRunBody(bmw::PluginApp* app) {
     if (!g_cpCompatShown) showCpCompat(app);
     if (!g_speechBtShown) showSpeechBt(app);
     if (!g_hudCyrillicShown) showHudCyrillic(app);
-    if (!g_6wbStreetScrollShown) show6wbStreetScroll(app);
     servicePfOps(app);
     if (!g_stopPid) recoverScreenIfUnclean();            // killed / crashed outside Force Stop
     serviceStop();
@@ -3001,7 +2987,6 @@ bool onSettingsFocus(void*, const bmw::Parcel& p) {
     }
     g_ow.onOwnState(nbt::OverlayWatch::kSettingsState, nowMs());   // iDrive is in our menu, not on a car screen
     settingsPageEntered();                               // checkbox snapshot for the restart on leaving
-    if (g_app) show6wbStreetScroll(g_app);
     if (g_app && !f15) {
         showAutostart(g_app);
         showUsbLog(g_app);
@@ -3083,7 +3068,6 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, kActPfUninstall, &onPfUninstallRow);
     addAction(self,248,&onFavouriteBarToggle);
     addAction(self,426,&onHudCyrillicToggle);
-    addAction(self, kAct6wbStreetScroll, &on6wbStreetScrollToggle);
     g_initTime = time(NULL);
     {
         bmw::ActionDelegate d;
