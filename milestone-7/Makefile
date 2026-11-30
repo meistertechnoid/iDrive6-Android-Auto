@@ -117,20 +117,21 @@ PLUGIN_RPATH    = -Wl,-rpath,/lib:/usr/lib:/fs/sda0/repository/istep/lib:/opt/hm
 # RHMI_LIBDIR: copies of the car's libAppFramework.A.so and libCoreFramework.A.so (opt/hmi/ID5/lib in the dump).
 RHMI_LIBDIR ?= ./rhmiapp/lib
 RHMI_LIBS = $(wildcard $(RHMI_LIBDIR)/libAppFramework.A.so $(RHMI_LIBDIR)/libCoreFramework.A.so)
+RHMI_TARGET ?= rhmiapp/libNbtAad.so
 # The HMI loads the firmware's libstdc++. Keep the pre-GCC-5 string ABI and the C++11
 # language mode, where GCC does not import C++14 sized operator delete by default.
 RHMI_ABI_FLAGS = -D_GLIBCXX_USE_CXX11_ABI=0 -Wc,-std=gnu++0x
 
 .PHONY: rhmiapp
-rhmiapp: rhmiapp/libNbtAad.so
+rhmiapp: $(RHMI_TARGET)
 
-rhmiapp/libNbtAad.so: rhmiapp/nbt_aad_app.cpp rhmiapp/overlay_watch.hpp src/favourite_colour.hpp src/favourite_picker.hpp
+$(RHMI_TARGET): rhmiapp/nbt_aad_app.cpp rhmiapp/overlay_watch.hpp src/favourite_colour.hpp src/favourite_picker.hpp
 	@echo [BUILD] PluginApp $@
 	$(PLUGIN_CXX) $(PLUGIN_CXXFLAGS) $(RHMI_ABI_FLAGS) -shared -Wl,-soname,libNbtAad.so -o $@ rhmiapp/nbt_aad_app.cpp $(RHMI_LIBS) -Wl,--allow-shlib-undefined -lang-c++
 	@echo [DONE] Built $@ - install with NbtAad.manifest, NbtAad.xml, NbtAad_ALL_*.zip into Plugins/NbtAad
 
 .PHONY: plugin
-plugin: plugin/libhmiaad.so plugin/plugin_check rhmiapp/libNbtAad.so
+plugin: plugin/libhmiaad.so plugin/plugin_check rhmiapp
 
 PLUGIN_SRCS = plugin/nbt_aad_plugin.cpp plugin/hmi_services.cpp plugin/hmi_menu.cpp
 

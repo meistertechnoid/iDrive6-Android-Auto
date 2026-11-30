@@ -2626,13 +2626,17 @@ bool g_6wbStreetScrollShown = false;
 const unsigned kAct6wbStreetScroll = 485;
 const unsigned k6wbStreetScrollModel = 490;
 
-void show6wbStreetScroll(bmw::PluginApp* app) {
-    app->updateModel(k6wbStreetScrollModel, nbt::flagSet(nbt::k6wbStreetScrollFlagName));
+bool show6wbStreetScroll(bmw::PluginApp* app) {
+    const bool enabled = nbt::flagSet(nbt::k6wbStreetScrollFlagName);
+    app->updateModel(k6wbStreetScrollModel, enabled);
     g_6wbStreetScrollShown = true;
+    return enabled;
 }
-bool on6wbStreetScrollToggle(void*, const bmw::Parcel&) {
+bool on6wbStreetScrollToggle(void* app, const bmw::Parcel&) {
+    const bool before = nbt::flagSet(nbt::k6wbStreetScrollFlagName);
     flipFlag(nbt::k6wbStreetScrollFlagName, "6WB street scroll", false);
-    if (g_app) show6wbStreetScroll(g_app);
+    const bool enabled = show6wbStreetScroll(static_cast<bmw::PluginApp*>(app));
+    alog("menu: 6WB street scroll %s -> %s", before ? "on" : "off", enabled ? "on" : "off");
     return true;
 }
 
