@@ -193,6 +193,10 @@ vinprobe: tools/vinprobe.cpp src/alt_wifi.hpp src/wfd_own.hpp
 	@echo [CXX] tools/vinprobe.cpp
 	$(CXX) $(CXXFLAGS) -o $@ tools/vinprobe.cpp -lsocket -lang-c++
 
+# QNX loopback client for the two MapViewer callbacks used by 6WB junction capture.
+nbt_junction_kml: tools/nbt_junction_kml.cpp tools/nbt_hbtd.hpp
+	$(CXX) $(CXXFLAGS) -o $@ tools/nbt_junction_kml.cpp -lsocket -lang-c++
+
 wfd_probe: tools/wfd_probe.cpp src/alt_wifi.hpp src/wireless_setup.hpp
 	@echo [CXX] tools/wfd_probe.cpp
 	$(CXX) $(CXXFLAGS) -o $@ tools/wfd_probe.cpp -lsocket -lang-c++
@@ -214,7 +218,7 @@ volcap: tools/volcap.cpp src/dsi_client.cpp src/dsi_client.hpp src/most/ids.hpp 
 
 clean:
 	@echo [CLEAN] Removing object files and binaries
-	rm -f $(OBJS) $(OBJS:.o=.d) $(TARGET) test_display test_controls plugin/libhmiaad.so plugin/plugin_check wfd_probe vinprobe pf_aa hudprobe
+	rm -f $(OBJS) $(OBJS:.o=.d) $(TARGET) test_display test_controls plugin/libhmiaad.so plugin/plugin_check wfd_probe vinprobe pf_aa hudprobe nbt_junction_kml
 	rm -f $(SRCS:.cpp=.o) $(SRCS:.cpp=.d) $(CSRCS:.c=.o) $(CSRCS:.c=.d)
 	rm -rf build/cluster build/g30
 

@@ -243,6 +243,14 @@ run-test_screenshot_png_py: $(OUT)/test_screenshot_png
 $(OUT):
 	@mkdir -p $(OUT)
 
+.PHONY: run-test_6wb_hbtd
+check: run-test_6wb_hbtd
+run-test_6wb_hbtd: $(OUT)/nbt_junction_kml
+	python3 test_6wb_hbtd.py $(OUT)/nbt_junction_kml
+
+$(OUT)/nbt_junction_kml: $(ROOT)/tools/nbt_junction_kml.cpp $(ROOT)/tools/nbt_hbtd.hpp | $(OUT)
+	$(HOST_CXX) $(CXXFLAGS) -o $@ $<
+
 # speexdsp object, shared by the tests that need it (plain and TSAN builds).
 $(OUT)/speex.o: $(SPEEX) | $(OUT)
 	$(HOST_CC) $(CFLAGS) -MMD -MP -c $< -o $@

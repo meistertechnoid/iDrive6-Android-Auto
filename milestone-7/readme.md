@@ -1812,21 +1812,36 @@ their existing graphics.
 | Environment variable | Purpose |
 | --- | --- |
 | `NBT_CLUSTER=6wb`, `NBT_KOMBI_NAV=1` | Select 6WB and enable the standard AA guidance output. |
-| `NBT_6WB_JUNCTION_LOG=1` | Log raw AA navigation messages, GPS fixes, the export request/result, KML road vertices, route candidates and buffer updates. The daemon log includes precise positions and may include road names. |
+| `NBT_6WB_JUNCTION_LOG=0` | Disable the 6WB junction trace. By default it records raw AA navigation messages, GPS fixes, export requests and results, KML road vertices, route candidates and buffer updates. The daemon log includes precise positions and may include road names. |
 | `NBT_6WB_JUNCTION_KML=/path/to/native.kml` | Replay a local native KML capture. The capture needs to cover the GPS fixes and the upcoming turn. |
 | `NBT_6WB_JUNCTION_ROADS=...` | Exact name of the KML `Folder` or `Document` confirmed to contain connected road centerlines. `LineString` elements need shared vertices at actual junctions. |
-| `NBT_6WB_JUNCTION_EXPORTER=/absolute/path/to/native-wrapper` | Optional native export command. Takes precedence over the snapshot. It receives `LAT LON RADIUS_M OUTPUT_KML`, where coordinates are decimal WGS84 and the radius is in metres. It exits zero after writing the complete capture to `OUTPUT_KML`. |
+| `NBT_6WB_JUNCTION_EXPORTER=/absolute/path/to/nbt_junction_kml` | Optional live native export. It takes precedence over the snapshot and receives `LAT LON RADIUS_M OUTPUT_KML`, where coordinates are decimal WGS84 and the radius is in metres. |
 
-For the first native capture, use an NBT Evo image with a running `NavigationBasic` and installed NDS maps. The
-diagnostic command present in the firmware is `MapViewer_Debug_performDiagnosis kml`. A native wrapper must first
-position an independent map view at `LAT LON`, choose a native scale that covers `RADIUS_M`, run the command, and
-publish its completed dump. The wrapper and exact road-layer name are firmware-specific and require validation
-against a real export. The current local emulators lack the running BMW navigation and map database. Their synthetic
-test capture is `tests/fixtures/junction_6wb_synthetic.kml` and uses the `Roads` layer.
+Build the adapter from `milestone-7` with `make nbt_junction_kml` using the QNX 6.5 ARM toolchain. On a head unit
+with `NavigationBasic`, NDS maps and an active local HBTD service, check the service and capture the current map view.
 
-Run `make -C tests run-test_6wb_junction run-test_6wb` from `milestone-7`. The junction fixture covers a laterally
-offset approach, adjacent roads, an ambiguous pair of exits and stale GPS. The 6WB test checks the buffer swap,
-fallback and isolation from the F10/F11 projection surface.
+```sh
+./nbt_junction_kml --probe
+./nbt_junction_kml --dump /var/opt/aa/junction.kml
+```
+
+The adapter connects to HBTD on `127.0.0.1:65200`, resolves `MapViewer_Debug_performDiagnosis` by name for the
+running `NavigationBasic`, passes `kml`, and waits for a new complete file under the native `mapDiag-*` directory.
+`NBT_6WB_HBTD_PORT` selects the local port, and `NBT_6WB_HBTD_DUMP_DIR` defaults to `/var/dumps`.
+If the firmware exports multiple views, use `NBT_6WB_HBTD_KML_BASENAME` to pick the file. `NBT_6WB_HBTD_PID`
+selects the PID when more than one `NavigationBasic` process is running. Write the output to a filesystem that
+supports hard links, such as the daemon data directory on the head unit.
+
+GPS-driven capture also needs the firmware's independent map view in `NBT_6WB_HBTD_VIEW`, its coordinate units
+per degree in `NBT_6WB_HBTD_UNITS_PER_DEGREE`, its scale in `NBT_6WB_HBTD_SCALE` and the radius covered by that
+scale in `NBT_6WB_HBTD_VIEW_RADIUS_M`. Determine these values and the actual road-layer name from a native
+capture before enabling live export. A guest shell probe on the local IDEmu found no `NavigationBasic`, no
+`/dev/mv2trace` and a refused connection on `127.0.0.1:65200`. The other local emulator's root image also excludes
+BMW navigation. The available synthetic KML fixture uses the `Roads` layer.
+
+Run `make -C tests run-test_6wb_hbtd run-test_6wb_junction run-test_6wb` from `milestone-7`. The HBTD test uses a
+local protocol fixture and checks capture, centering and rejection of an incomplete dump. The other tests cover
+an offset approach, adjacent roads, ambiguous exits, stale GPS, 6WB buffer swaps and F10/F11 projection isolation.
 
 ### Touch frame layout
 

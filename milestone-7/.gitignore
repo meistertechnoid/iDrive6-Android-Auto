@@ -4,6 +4,7 @@ release/
 *.d
 nbt-aad
 hudprobe
+nbt_junction_kml
 wfd_probe
 pf_aa
 test_display

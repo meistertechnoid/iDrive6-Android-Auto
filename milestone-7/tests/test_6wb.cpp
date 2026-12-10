@@ -79,11 +79,12 @@ void checkJunctionBuffer(const char* exporter) {
     printf("[TEST] synthetic 6WB junction source=%s\n", exporter ? "exporter stub" : "KML fixture");
     setenv("NBT_6WB_JUNCTION_KML", kJunctionFixture, 1);
     setenv("NBT_6WB_JUNCTION_ROADS", "Roads", 1);
-    setenv("NBT_6WB_JUNCTION_LOG", "1", 1);
+    unsetenv("NBT_6WB_JUNCTION_LOG");
     if (exporter) setenv("NBT_6WB_JUNCTION_EXPORTER", exporter, 1);
     else unsetenv("NBT_6WB_JUNCTION_EXPORTER");
     TestPort primary, secondary;
     Display6wb display(primary, false, readScrollSetting, nbt::k6wbHudF11, &secondary);
+    assert(display.junctionTrace());
     display.startJunction();
     NavView v;
     v.aa_type = 7; v.has_step_m = true; v.step_m = 85; v.aa_unit = 1; v.dist_text = "85";
@@ -536,5 +537,8 @@ int main(int argc, char** argv) {
     char executable[PATH_MAX];
     assert(realpath(argv[0], executable));
     checkJunctionBuffer(executable);
+    setenv("NBT_6WB_JUNCTION_LOG", "0", 1);
+    assert(!wbjunction::Worker().trace());
+    unsetenv("NBT_6WB_JUNCTION_LOG");
     puts("test_6wb OK");
 }

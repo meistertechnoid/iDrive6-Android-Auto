@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "cluster/6wb_junction.hpp"
 #include "cluster/6wb_route.hpp"
+#include "nbt_paths.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -673,16 +674,34 @@ bool samePicture(const hudterm::Picture& a, const hudterm::Picture& b) {
 }
 
 struct ExportFile {
-    char directory[32];
+    std::string directory;
     std::string file;
     ExportFile() {
-        strcpy(directory, "/tmp/nbt-6wb-map.XXXXXX");
-        if (mkdtemp(directory)) file = std::string(directory) + "/native.kml";
+#if defined(__QNX__) || defined(__QNXNTO__)
+        nbt::makeDataDir();
+        const std::string root = nbt::dataDir();
+#else
+        const std::string root = "/tmp";
+#endif
+        struct timespec time = {};
+        clock_gettime(CLOCK_MONOTONIC, &time);
+        for (unsigned attempt = 0; attempt < 8; ++attempt) {
+            char leaf[80];
+            snprintf(leaf, sizeof(leaf), "/nbt-6wb-map.%ld.%ld.%ld.%u", (long)getpid(),
+                     (long)time.tv_sec, (long)time.tv_nsec, attempt);
+            const std::string path = root + leaf;
+            if (mkdir(path.c_str(), 0700) == 0) {
+                directory = path;
+                file = directory + "/native.kml";
+                return;
+            }
+            if (errno != EEXIST) return;
+        }
     }
     ~ExportFile() {
         if (file.empty()) return;
         unlink(file.c_str());
-        rmdir(directory);
+        rmdir(directory.c_str());
     }
 };
 
@@ -708,7 +727,7 @@ bool exportMap(const std::string& exporter, const Input& input, const std::strin
 #endif
     if (spawnError) { error = std::string("native exporter launch: ") + strerror(spawnError); return false; }
     bool cancelled = false;
-    for (int i = 0; i != 120; ++i) {
+    for (int i = 0; i != 150; ++i) {
         int status = 0;
         const pid_t result = waitpid(pid, &status, WNOHANG);
         if (result == pid) {
@@ -733,7 +752,7 @@ bool exportMap(const std::string& exporter, const Input& input, const std::strin
 
 Worker::Worker()
     : file_(env("NBT_6WB_JUNCTION_KML")), layer_(env("NBT_6WB_JUNCTION_ROADS")),
-      exporter_(env("NBT_6WB_JUNCTION_EXPORTER")), trace_(env("NBT_6WB_JUNCTION_LOG") == "1"),
+      exporter_(env("NBT_6WB_JUNCTION_EXPORTER")), trace_(env("NBT_6WB_JUNCTION_LOG") != "0"),
       started_(false), stop_(false), pending_(false), active_(false), generation_(0), revision_(0),
       box_(), readyStep_(0), readyType_(0), readyTime_(0), waiting_("no active maneuver") {
     pthread_mutex_init(&mutex_, NULL);
@@ -874,7 +893,6 @@ void Worker::run() {
             if (!covered) {
                 map.roads.clear();
                 if (input.now >= retryAt) {
-                    retryAt = input.now + 8.0;
                     ExportFile dump;
                     mapError.clear();
                     if (dump.file.empty()) mapError = "cannot create export directory";
@@ -884,6 +902,9 @@ void Worker::run() {
                             exportedRadius = input.metres + 110;
                         }
                     }
+                    struct timespec completed = {};
+                    clock_gettime(CLOCK_MONOTONIC, &completed);
+                    retryAt = completed.tv_sec + completed.tv_nsec / 1e9 + 8.0;
                 } else if (mapError.empty()) mapError = "waiting for fresh native export";
             } else mapError.clear();
         }
