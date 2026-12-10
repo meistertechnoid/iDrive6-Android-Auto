@@ -7,6 +7,10 @@
 #include "cluster/nav_core.hpp"
 #include "kombi_nav_test_util.hpp"
 #include <cassert>
+#include <fstream>
+#include <limits.h>
+#include <time.h>
+#include <unistd.h>
 
 using namespace nbt::kombinav;
 using namespace nbt::hudterm;
@@ -68,6 +72,66 @@ public:
                sent(kSetVisibility, setVisibility(wb::ShieldB, false));
     }
 };
+
+const char* const kJunctionFixture = "tests/fixtures/junction_6wb_synthetic.kml";
+
+void checkJunctionBuffer(const char* exporter) {
+    printf("[TEST] synthetic 6WB junction source=%s\n", exporter ? "exporter stub" : "KML fixture");
+    setenv("NBT_6WB_JUNCTION_KML", kJunctionFixture, 1);
+    setenv("NBT_6WB_JUNCTION_ROADS", "Roads", 1);
+    setenv("NBT_6WB_JUNCTION_LOG", "1", 1);
+    if (exporter) setenv("NBT_6WB_JUNCTION_EXPORTER", exporter, 1);
+    else unsetenv("NBT_6WB_JUNCTION_EXPORTER");
+    TestPort primary, secondary;
+    Display6wb display(primary, false, readScrollSetting, nbt::k6wbHudF11, &secondary);
+    display.startJunction();
+    NavView v;
+    v.aa_type = 7; v.has_step_m = true; v.step_m = 85; v.aa_unit = 1; v.dist_text = "85";
+    v.step_seq = 2; v.step_pos_seq = 6; v.pos_seq = 7;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    wbjunction::Input input;
+    input.step = v.step_seq; input.position = v.pos_seq; input.type = v.aa_type;
+    input.metres = v.step_m;
+    input.now = ts.tv_sec + ts.tv_nsec / 1e9;
+    nbt::LocationFix fix;
+    fix.lat_e7 = 99991892; fix.lon_e7 = 300000000; fix.rx_ms = (uint32_t)(uint64_t)(input.now * 1000)-900;
+    fix.accuracy_e3 = 3000;
+    input.fixes.push_back(fix);
+    fix.lat_e7 = 99992812; fix.rx_ms += 800;
+    input.fixes.push_back(fix);
+    wbjunction::traceFix(input.fixes.front());
+    wbjunction::traceFix(input.fixes.back());
+    const kntest::Bytes step = kntest::navState(v.aa_type, "Synthetic test exit");
+    const kntest::Bytes position = kntest::curPos(v.step_m, v.dist_text, v.aa_unit);
+    wbjunction::traceAa(0x8006, step.data(), step.size(), v.step_seq, v.step_pos_seq, input.now);
+    wbjunction::traceAa(0x8007, position.data(), position.size(), v.step_seq, v.pos_seq, input.now);
+
+    assert(display.showManeuver(v, input.now, true, true) == ClusterDisplay::kOk);
+    const size_t plain = primary.polygonsIn(0x1F, 0x20);
+    assert(plain > 0);
+    secondary.batch.calls.clear();
+    display.offerJunction(&input);
+    bool drew = false;
+    for (unsigned attempt = 0; attempt < 150 && !drew; ++attempt) {
+        usleep(10000);
+        primary.batch.calls.clear();
+        assert(display.keepUp(v, input.now + 0.1) == ClusterDisplay::kOk);
+        drew = primary.sent(kSwitchVisibility, switchVisibility(0x1F, 0x20));
+    }
+    assert(drew && primary.polygonsIn(0x20, 0x20) >= 5);
+    assert(secondary.batch.calls.empty());
+
+    // On expiration the same maneuver redraws its standard arrow in the other buffer.
+    assert(display.keepUp(v, input.now + 4) == ClusterDisplay::kOk);
+    assert(primary.sent(kSwitchVisibility, switchVisibility(0x20, 0x1F)));
+    assert(primary.polygonsIn(0x1F, 0x1F) == plain);
+    display.stopJunction();
+    unsetenv("NBT_6WB_JUNCTION_KML");
+    unsetenv("NBT_6WB_JUNCTION_ROADS");
+    unsetenv("NBT_6WB_JUNCTION_LOG");
+    unsetenv("NBT_6WB_JUNCTION_EXPORTER");
+}
 
 void checkHudProjection() {
     using namespace nbt;
@@ -448,7 +512,16 @@ void checkArtwork() {
 }
 }
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 5 && getenv("NBT_6WB_JUNCTION_EXPORTER")) {
+        assert(std::string(argv[1]) == "9.9992812" && std::string(argv[2]) == "30.0000000");
+        assert(std::string(argv[3]) == "195");
+        std::ifstream fixture(kJunctionFixture, std::ios::binary);
+        std::ofstream capture(argv[4], std::ios::binary);
+        capture << fixture.rdbuf();
+        capture.close();
+        return fixture && capture ? 0 : 1;
+    }
     checkTransition(kApproachOff);
     checkTransition(kApproachTime);
     checkTransition(kApproachIdrive);
@@ -459,5 +532,9 @@ int main() {
     checkHudProjection();
     checkHudInstances();
     checkArtwork();
+    checkJunctionBuffer(NULL);
+    char executable[PATH_MAX];
+    assert(realpath(argv[0], executable));
+    checkJunctionBuffer(executable);
     puts("test_6wb OK");
 }

@@ -2,6 +2,7 @@
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #pragma once
 #include "cluster/display.hpp"
+#include "cluster/6wb_junction.hpp"
 #include "cluster/6wb_settings.hpp"
 #include "cluster/hud_terminal.hpp"
 #include "cluster/road_shield.hpp"
@@ -17,6 +18,11 @@ public:
     const char* name() const { return "6wb"; }
     void setSettings(const Settings& settings);
     void setLog(LogFn log, void* user);
+    void startJunction() { junction_.start(); }
+    void stopJunction() { junction_.stop(); }
+    bool junctionEnabled() const { return junction_.enabled(); }
+    bool junctionTrace() const { return junction_.trace(); }
+    void offerJunction(const wbjunction::Input* input);
     bool sameManeuver(const NavView&, double) { return false; }
     Result showManeuver(const NavView& v, double now, bool, bool) { return render(v, now); }
     Result updateDistance(const NavView& v, double now) { return render(v, now); }
@@ -25,7 +31,7 @@ public:
     void prepareStep(NavView& v, const NavView* shown);
     Result stepHeld(const NavView& v, const NavView* shown, double now);
     bool farView() { return settings_.approach == kApproachIdrive; }
-    void guidanceGap() {}
+    void guidanceGap() { offerJunction(NULL); }
     bool clear(std::string* detail);
     void forget();
     bool factoryActive() { return port_.status() == hudterm::kNavActive; }
@@ -56,6 +62,8 @@ private:
     int measuredW_, measuredH_;
     uint32_t epoch_;
     int arrow_, lanes_, bar_, shieldBuffer_;
+    wbjunction::Worker junction_;
+    uint64_t junctionRevision_;
     NavView last_;
     std::string street_, distance_, unit_;
     signs::Shield shield_;

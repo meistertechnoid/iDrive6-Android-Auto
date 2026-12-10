@@ -2277,6 +2277,7 @@ static bool menuOpensIdrive() { return nbt::flagSet(kMenuIdriveFlag); }
 // The car's GPS fix (DSI callback thread, about 1 Hz) -> AA LOCATION sensor. Kept between sessions, age-checked at sending.
 static void onCarLocation(const nbt::LocationFix& fix, void* user) {
     static_cast<nbt::AASession*>(user)->postCarLocation(fix);
+    g_kombiNav.postJunctionLocation(fix);
 }
 
 // The car's satellite count (DSI callback thread) -> AA GPS_SATELLITE sensor. The session sends it on its own timer.

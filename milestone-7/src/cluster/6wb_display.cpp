@@ -28,6 +28,7 @@ const uint8_t kGrey = 3, kWhite = 4;
 const int kRangeM = 500;
 const size_t kDistanceChars = 5;
 const size_t kStreetUnits = 255;
+const size_t kMaxBatch = 128;
 
 // Keep a street name on one log line. / Сохраняем название улицы в одной строке журнала.
 std::string quotedRoad(const std::string& road) {
@@ -90,7 +91,7 @@ Config Display6wb::config(Hud6wbMode mode, bool separate) {
     cfg.traceProjection = mode == k6wbHudF30 || separate;
     // A roundabout and up to 64 lane directions can share a batch with the markings and text.
     // Кольцо и до 64 направлений полос могут идти в одном пакете с разметкой и текстом.
-    cfg.maxBatch = 128;
+    cfg.maxBatch = kMaxBatch;
     return cfg;
 }
 
@@ -118,6 +119,10 @@ void Display6wb::setLog(LogFn fn, void* user) {
 
 size_t Display6wb::roadCharLimit(size_t) const { return kStreetUnits; }
 
+void Display6wb::offerJunction(const wbjunction::Input* input) {
+    junction_.offer(input, kArrowBox);
+}
+
 void Display6wb::log(const char* fmt, ...) const {
     if (!log_) return;
     char line[2400];
@@ -141,6 +146,7 @@ void Display6wb::resetSurface() {
     measuredW_ = measuredH_ = 0;
     epoch_ = port_.epoch();
     arrow_ = ArrowB;
+    junctionRevision_ = 0;
     lanes_ = LanesB;
     bar_ = -1;
     last_ = NavView();
@@ -301,17 +307,15 @@ Display6wb::Result Display6wb::render(const NavView& v, double now, const NavVie
     const bool hasSeconds = v.has_step_s && v.step_s >= 0;
     const bool close = (hasMetres && metres <= kJunctionM) || (hasSeconds && v.step_s <= kJunctionS);
     const bool far = farView() && !close && (hasMetres || hasSeconds || fresh || far_);
-    if (fresh || far != far_ || v.aa_type != last_.aa_type ||
+    Picture junctionPicture;
+    uint64_t junctionRevision = 0;
+    const bool clusterSurface = !projected && (hudMode_ != k6wbHudF30 || w >= kArrowBox.x1 + 1);
+    if (clusterSurface && !pendingStep && !far && hasMetres && metres <= kJunctionM)
+        junction_.picture(v.step_seq, v.aa_type, now, junctionPicture, junctionRevision);
+    const size_t arrowOffset = batch.calls.size();
+    const bool redrawArrow = fresh || junctionRevision != junctionRevision_ || far != far_ || v.aa_type != last_.aa_type ||
         v.has_exit_angle != last_.has_exit_angle || v.exit_angle != last_.exit_angle ||
-        v.has_exit_number != last_.has_exit_number || v.exit_number != last_.exit_number) {
-        const ShapeSpec spec = shapeFor(v.aa_type, v.has_exit_angle, v.exit_angle);
-        const int number = v.has_exit_number && v.exit_number >= 1 && v.exit_number <= 99 ? (int)v.exit_number : 0;
-        Picture picture;
-        if (projected) picture = wb::hudPicture(spec, number, far, box, separate_);
-        else if (far) wb::farPicture(spec, number, kWhite, kGrey, picture);
-        else wb::maneuverPicture(spec, number, kArrowBox, kWhite, kGrey, picture);
-        drawLayer(batch, arrow, ArrowA, ArrowB, picture, fresh, projected);
-    }
+        v.has_exit_number != last_.has_exit_number || v.exit_number != last_.exit_number;
     const std::vector<AaLane> empty;
     const std::vector<AaLane>& currentLanes = settings_.lanes ? v.lanes : empty;
     if (!projected && (fresh || !sameLanes(currentLanes, last_.lanes))) {
@@ -322,8 +326,38 @@ Display6wb::Result Display6wb::render(const NavView& v, double now, const NavVie
         shieldBuffer = wb::drawRoadShield(batch, shieldBuffer, shield);
     }
 
+    bool budgetFallback = false;
+    if (redrawArrow) {
+        Batch arrowCalls;
+        if (junctionRevision) {
+            drawLayer(arrowCalls, arrow, ArrowA, ArrowB, junctionPicture, fresh);
+            if (batch.calls.size() + arrowCalls.calls.size() > kMaxBatch) {
+                budgetFallback = true;
+                junctionRevision = 0;
+                arrow = arrow_;
+                arrowCalls.calls.clear();
+            }
+        }
+        if (!junctionRevision) {
+            const ShapeSpec spec = shapeFor(v.aa_type, v.has_exit_angle, v.exit_angle);
+            const int number = v.has_exit_number && v.exit_number >= 1 && v.exit_number <= 99 ? (int)v.exit_number : 0;
+            Picture picture;
+            if (projected) picture = wb::hudPicture(spec, number, far, box, separate_);
+            else if (far) wb::farPicture(spec, number, kWhite, kGrey, picture);
+            else wb::maneuverPicture(spec, number, kArrowBox, kWhite, kGrey, picture);
+            drawLayer(arrowCalls, arrow, ArrowA, ArrowB, picture, fresh, projected);
+        }
+        batch.calls.insert(batch.calls.begin() + arrowOffset, arrowCalls.calls.begin(), arrowCalls.calls.end());
+    }
     const bool submit = !shadow_ && !batch.calls.empty();
     const SubmitResult result = submit ? port_.submit(batch) : kQueued;
+    if (!projected && redrawArrow && junction_.trace())
+        printf("[6WBJ][DRAW] step=%u pos=%u type=%d distance_m=%.2f revision=%llu polygons=%u terminal=82/00 "
+               "old=0x%02X new=0x%02X calls=%u mode=%s budget_fallback=%d result=%s\n",
+               v.step_seq, v.pos_seq, v.aa_type, hasMetres ? metres : -1.0, (unsigned long long)junctionRevision,
+               (unsigned)junctionPicture.size(), arrow_, arrow, (unsigned)batch.calls.size(),
+               junctionRevision ? "junction" : "arrow", (int)budgetFallback,
+               shadow_ ? "shadow" : batch.calls.empty() ? "unchanged" : submitResultName(result));
     // Trace street changes once, without printing each scroll frame.
     // Пишем смену улицы один раз, без записи каждого кадра прокрутки.
     if (log_ && (roadChanged || !wb::sameShield(shield, shield_))) {
@@ -355,6 +389,7 @@ Display6wb::Result Display6wb::render(const NavView& v, double now, const NavVie
     measuredH_ = h;
     far_ = far;
     arrow_ = arrow;
+    junctionRevision_ = junctionRevision;
     lanes_ = lanes;
     street_ = street;
     shield_ = shield;

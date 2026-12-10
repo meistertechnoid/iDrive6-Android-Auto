@@ -16,13 +16,17 @@ INC      := -I$(ROOT)/include -I$(ROOT)/src -I$(ROOT)/tests -I$(ROOT)/third_part
 CXXFLAGS := -std=gnu++0x -O1 -g -Wall -DNBT_HOST_TEST $(INC)
 CFLAGS   := -O1 -g -Wall $(INC)
 LDLIBS   := -lpthread -lssl -lcrypto -lm
+ifeq ($(shell uname -s),Linux)
+LDLIBS   += -ldl
+endif
 
 # The vendored speexdsp resampler, built as C the way the daemon builds it.
 SPEEX := $(ROOT)/src/audio/speex.c
 
 # The guidance runtime (KombiNav selects the cluster driver).
 SRC_KOMBI_NAV := src/cluster/j29_client.cpp src/cluster/j29_display.cpp src/cluster/nav_core.cpp \
-                 src/cluster/6wb_display.cpp src/cluster/hud6wa_display.cpp src/cluster/hud_terminal.cpp src/most/client.cpp tests/fake_dsi_client.cpp
+                 src/cluster/6wb_display.cpp src/cluster/6wb_junction.cpp src/cluster/hud6wa_display.cpp \
+                 src/cluster/hud_terminal.cpp src/most/client.cpp tests/fake_dsi_client.cpp
 
 # Each test and the daemon sources it links (beyond its own .cpp).
 SRC_test_aa_frames         :=
@@ -74,6 +78,7 @@ SRC_test_cds_tuner         :=
 SRC_test_ctl_wizard        :=
 SRC_test_hud6wa            := $(SRC_KOMBI_NAV)
 SRC_test_6wb               := $(SRC_KOMBI_NAV)
+SRC_test_6wb_junction      := src/cluster/6wb_junction.cpp
 SRC_test_hud_bmw           :=
 SRC_test_hud_native_bars   := $(SRC_KOMBI_NAV)
 SRC_test_hud_terminal      := src/cluster/hud_terminal.cpp src/most/client.cpp tests/fake_dsi_client.cpp

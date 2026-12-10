@@ -30,6 +30,7 @@
 #include <pthread.h>
 #include <sys/types.h>
 
+#include "aa_sensor_msg.hpp"
 #include "cluster/display.hpp"
 #include "cluster/hud6wa_display.hpp"
 #include "cluster/hud_terminal.hpp"
@@ -40,6 +41,8 @@
 
 namespace nbt {
 namespace kombinav {
+
+class Display6wb;
 
 // NBT_KOMBI_NAV_APPROACH* into s, with the "Show directions at any distance" checkbox's flag (the env wins over it).
 // Logs what it does not take.
@@ -178,6 +181,7 @@ public:
 
     // AASession nav-status callback (session thread): copies the message and returns.
     static void navStatusCallback(uint16_t msg_id, const uint8_t* body, size_t len, void* user);
+    void postJunctionLocation(const LocationFix& fix);
     // What the phone is playing, as one line ("" = nothing playing), from the media status callback (session thread).
     // Shown as the cluster's idle text when "now playing in the cluster" is on and the driver has one (the 6WA).
     void setNowPlaying(const std::string& line);
@@ -234,6 +238,7 @@ private:
 
     pthread_mutex_t mu_;
     NavMessages msgs_;           // guarded by mu_
+    std::vector<LocationFix> junctionFixes_; // guarded by mu_
     std::string now_playing_;    // guarded by mu_
     double last_msg_t_;          // guarded by mu_
     bool night_mode_;          // guarded by mu_; last valid car state, default legacy day
@@ -290,6 +295,7 @@ private:
     const char* stopHint_;           // for the log: why a driver may stop for the session
     bool stale_shown_;               // a picture a killed daemon left: cleared once the transport is ready
     ClusterDisplay* display_;
+    Display6wb* junctionDisplay_;
     Core* core_;
     static KombiClient::Result linkSend(void* self, const std::vector<Frame>& frames, std::string* detail);
     static bool linkCancel(void* self, std::string* detail);

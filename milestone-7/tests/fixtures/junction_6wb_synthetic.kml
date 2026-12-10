@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>Synthetic 6WB test, not a BMW export</name>
+    <Folder>
+      <name>Roads</name>
+      <Placemark>
+        <name>Offset approach and straight exit</name>
+        <LineString><coordinates>
+          30,9.9985600 30,9.9995775 30.0001370,9.9997750 30.0001370,10 30.0001370,10.0006300
+        </coordinates></LineString>
+      </Placemark>
+      <Placemark>
+        <name>West exit</name>
+        <MultiGeometry><LineString><coordinates>
+          30.0001370,10 29.9998000,10 29.9995900,10.0000700
+        </coordinates></LineString></MultiGeometry>
+        <ExtendedData><Data name="oneway"><value>yes</value></Data></ExtendedData>
+      </Placemark>
+      <Placemark>
+        <name>East exit</name>
+        <LineString><coordinates>30.0001370,10 30.0008000,10</coordinates></LineString>
+      </Placemark>
+      <Placemark>
+        <name>Side road at offset</name>
+        <LineString><coordinates>30.0001370,9.9997750 30.0006200,9.9997600</coordinates></LineString>
+      </Placemark>
+    </Folder>
+    <Folder>
+      <name>Annotations</name>
+      <Placemark>
+        <LineString><coordinates>30.0001370,10 29.9997500,10.0002400</coordinates></LineString>
+      </Placemark>
+    </Folder>
+  </Document>
+</kml>

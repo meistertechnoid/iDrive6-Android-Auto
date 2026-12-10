@@ -1800,6 +1800,34 @@ nbt-aad logs the first 40 C10/C20 messages raw (`[Knob] ... (CCS protocol)`).
   and a non-E_OK reply stops the feature. The clear is the factory's own 6-frame cancel on a fresh connection, with
   the state-0 frame alone as a fallback.
 
+#### 6WB junction from a native map capture
+
+This opt-in experiment draws in the 6WB instrument cluster maneuver buffers `0x1F` / `0x20` (MOST `82/00`).
+It uses the same NBT GPS fixes that the daemon sends to Android Auto, plus the active maneuver type and distance
+received from Android Auto. Consecutive fixes provide the approach heading. Near the turn (100 m), it draws the
+background roads in grey and a white arrow following the uniquely matching approach and exit. It uses the regular
+arrow for missing or stale data, ambiguous matches and unsupported maneuvers. Both windscreen HUD layouts use
+their existing graphics.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `NBT_CLUSTER=6wb`, `NBT_KOMBI_NAV=1` | Select 6WB and enable the standard AA guidance output. |
+| `NBT_6WB_JUNCTION_LOG=1` | Log raw AA navigation messages, GPS fixes, the export request/result, KML road vertices, route candidates and buffer updates. The daemon log includes precise positions and may include road names. |
+| `NBT_6WB_JUNCTION_KML=/path/to/native.kml` | Replay a local native KML capture. The capture needs to cover the GPS fixes and the upcoming turn. |
+| `NBT_6WB_JUNCTION_ROADS=...` | Exact name of the KML `Folder` or `Document` confirmed to contain connected road centerlines. `LineString` elements need shared vertices at actual junctions. |
+| `NBT_6WB_JUNCTION_EXPORTER=/absolute/path/to/native-wrapper` | Optional native export command. Takes precedence over the snapshot. It receives `LAT LON RADIUS_M OUTPUT_KML`, where coordinates are decimal WGS84 and the radius is in metres. It exits zero after writing the complete capture to `OUTPUT_KML`. |
+
+For the first native capture, use an NBT Evo image with a running `NavigationBasic` and installed NDS maps. The
+diagnostic command present in the firmware is `MapViewer_Debug_performDiagnosis kml`. A native wrapper must first
+position an independent map view at `LAT LON`, choose a native scale that covers `RADIUS_M`, run the command, and
+publish its completed dump. The wrapper and exact road-layer name are firmware-specific and require validation
+against a real export. The current local emulators lack the running BMW navigation and map database. Their synthetic
+test capture is `tests/fixtures/junction_6wb_synthetic.kml` and uses the `Roads` layer.
+
+Run `make -C tests run-test_6wb_junction run-test_6wb` from `milestone-7`. The junction fixture covers a laterally
+offset approach, adjacent roads, an ambiguous pair of exits and stale GPS. The 6WB test checks the buffer swap,
+fallback and isolation from the F10/F11 projection surface.
+
 ### Touch frame layout
 
 - Each datagram starts `B0 04 80 02` + BE32 length (datagram size - 8): a 16-byte header, then 8-byte records

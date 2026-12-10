@@ -445,7 +445,7 @@ KombiNav::KombiNav()
       watch_pid_(-1), watch_fd_(-1),
       watch_thread_(false), watch_spawned_(-1e9), watch_failed_logged_(false), watch_fp_(NULL),
       watch_method_(-1), watch_method_logged_(-1), graph_(NULL), client_(NULL), terminal_(NULL), wbProjection_(NULL), shadow_(false),
-      stopHint_(""), stale_shown_(false), display_(NULL), core_(NULL) {
+      stopHint_(""), stale_shown_(false), display_(NULL), junctionDisplay_(NULL), core_(NULL) {
     pthread_mutex_init(&mu_, NULL);
     pthread_mutex_init(&watch_mu_, NULL);
 }
@@ -631,7 +631,8 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
                 if (wbProjection_->attach(*most, !shadow_) && wbProjection_->start()) projection = wbProjection_;
                 else printf("[KombiNav] 6WB HUD 82/02 unavailable, using cluster only\n");
             }
-            display_ = new Display6wb(*terminal_, shadow_, NULL, wbMode, projection);
+            junctionDisplay_ = new Display6wb(*terminal_, shadow_, NULL, wbMode, projection);
+            display_ = junctionDisplay_;
         }
         else display_ = new Hud6waDisplay(*terminal_, p, shadow_);
         target_ = "HUDTerminal 82/00 on MOST";
@@ -801,8 +802,10 @@ void KombiNav::start(most::Client* most) {
     if (display_->idleText("a").empty() && mediaEnabledNow())
         printf("[KombiNav] now playing in the cluster is on, but the %s driver has no text of its own: nothing is "
                "shown\n", display_->name());
+    if (junctionDisplay_) junctionDisplay_->startJunction();
     if (pthread_create(&thread_, NULL, &KombiNav::workerStub, this) != 0) {
         printf("[KombiNav] cannot start the worker thread: feature disabled\n");
+        if (junctionDisplay_) junctionDisplay_->stopJunction();
         if (most && terminal_) most->requireConsumer("HUD worker", false);
         return;
     }
@@ -816,17 +819,46 @@ void KombiNav::stop() {
     pthread_mutex_unlock(&mu_);
     pthread_join(thread_, NULL);
     started_ = false;
+    if (junctionDisplay_) junctionDisplay_->stopJunction();
 }
 
 void KombiNav::navStatusCallback(uint16_t msg_id, const uint8_t* body, size_t len, void* user) {
     KombiNav* self = static_cast<KombiNav*>(user);
     if (!self) return;
+    const bool trace = self->junctionDisplay_ && self->junctionDisplay_->junctionTrace();
+    NavMessages navigation;
     pthread_mutex_lock(&self->mu_);
-    if (self->msgs_.store(msg_id, body ? body : (const uint8_t*)"", body ? len : 0)) self->last_msg_t_ = monoS();
+    const bool accepted = self->msgs_.store(msg_id, body ? body : (const uint8_t*)"", body ? len : 0);
+    const double received = accepted || trace ? monoS() : 0;
+    if (accepted) self->last_msg_t_ = received;
+    const uint32_t step = self->msgs_.step_seq;
+    const uint32_t position = self->msgs_.pos_seq;
+    if (trace && accepted) navigation = self->msgs_;
 #ifdef NBT_CLUSTER_VIDEO
     idriver_cluster_card_guidance(self->msgs_.guidanceActive());   // the media card steps aside for a route
 #endif
     pthread_mutex_unlock(&self->mu_);
+    if (!trace) return;
+    wbjunction::traceAa(msg_id, body, body ? len : 0, step, position, received);
+    if (accepted) {
+        NavView view;
+        const bool available = viewFromMessages(navigation, view);
+        printf("[6WBJ][AA] t=%.3f message=0x%04X guidance=%d step=%u pos=%u step_pos=%u type=%d "
+               "has_distance=%d distance_m=%lld has_time=%d time_s=%lld\n",
+               received, msg_id, (int)navigation.guidanceActive(), step, position, navigation.step_pos_seq,
+               available ? view.aa_type : 0, (int)view.has_step_m, view.has_step_m ? (long long)view.step_m : -1LL,
+               (int)view.has_step_s, view.has_step_s ? (long long)view.step_s : -1LL);
+    }
+}
+
+void KombiNav::postJunctionLocation(const LocationFix& fix) {
+    if (!junctionDisplay_) return;
+    if (junctionDisplay_->junctionTrace()) wbjunction::traceFix(fix);
+    if (!junctionDisplay_->junctionEnabled()) return;
+    pthread_mutex_lock(&mu_);
+    if (junctionFixes_.size() == 12) junctionFixes_.erase(junctionFixes_.begin());
+    junctionFixes_.push_back(fix);
+    pthread_mutex_unlock(&mu_);
 }
 
 void KombiNav::onSessionEnded() {
@@ -933,13 +965,17 @@ void KombiNav::tick(double now) {
         }
     }
     markShown(core_->shown() || core_->sentAny());
-    if (!enabled_ && !media_enabled_ && !clock_enabled_) return;
+    if (!enabled_ && !media_enabled_ && !clock_enabled_) {
+        if (junctionDisplay_) junctionDisplay_->offerJunction(NULL);
+        return;
+    }
     if (yield_enabled_) startWatch(now);
 
     NavMessages m;
     double last_msg;
     bool ended, night;
     std::string playing;
+    wbjunction::Input junction;
     pthread_mutex_lock(&mu_);
     m = msgs_;
     night = night_mode_;
@@ -947,6 +983,7 @@ void KombiNav::tick(double now) {
     ended = session_ended_;
     session_ended_ = false;
     if (media_enabled_) playing = now_playing_;
+    if (enabled_ && junctionDisplay_ && junctionDisplay_->junctionEnabled()) junction.fixes = junctionFixes_;
     pthread_mutex_unlock(&mu_);
     // Nothing playing (or the song title off): the day and time, when that is on. It changes once a minute, and the
     // idle text then goes up as an in-place update like a new title.
@@ -957,6 +994,7 @@ void KombiNav::tick(double now) {
         core_->setSettings(settings_);
     }
     if (ended) {
+        if (junctionDisplay_) junctionDisplay_->offerJunction(NULL);
         if (core_->shown() || core_->sentAny()) core_->clear("Android Auto session ended");
         core_->resetStop();
         disabled_session_ = false;
@@ -967,7 +1005,10 @@ void KombiNav::tick(double now) {
         markShown(core_->shown() || core_->sentAny());
         return;
     }
-    if (disabled_session_ || now < backoff_until_) return;
+    if (disabled_session_ || now < backoff_until_) {
+        if (junctionDisplay_) junctionDisplay_->offerJunction(NULL);
+        return;
+    }
 
     bool guidance = enabled_ && m.guidanceActive();   // with the arrows off, only the idle text is ours
     bool factory = false;
@@ -986,6 +1027,7 @@ void KombiNav::tick(double now) {
     // the navigation finishing, not by a new Android Auto route.
     if (display_->factoryActive()) factory = true;
     if (factory) {
+        if (junctionDisplay_) junctionDisplay_->offerJunction(NULL);
         core_->yieldToFactory();
         markShown(false, true);
         return;
@@ -996,6 +1038,14 @@ void KombiNav::tick(double now) {
     if (guidance && viewFromMessages(m, v)) {
         if (now - last_msg > settings_.nav_stale_s) why = "navigation status frozen";
         else pv = &v;
+    }
+    if (junctionDisplay_) {
+        junction.step = v.step_seq;
+        junction.position = v.pos_seq;
+        junction.type = v.aa_type;
+        junction.metres = v.has_step_m ? (double)v.step_m : -1;
+        junction.now = monoS(); // A fix may have arrived after the tick clock was sampled.
+        junctionDisplay_->offerJunction(pv && v.pos_seq != v.step_pos_seq ? &junction : NULL);
     }
     core_->step(pv, now, why, m.guidanceEnded());
     core_->idle(playing, now);
