@@ -1387,13 +1387,14 @@ Finding the values on another car, over SSH:
 |---|---|
 | Daemon | `<stick>/nbt-aad.log` with **Save logs to USB** ticked in the Android Auto menu (since v1.8.23 nothing is logged otherwise, and nothing goes to RAM); older ones in `nbt-aad.old.log`, `nbt-aad.old2.log` ... (`NBT_USB_LOG_KEEP`) |
 | Daemon, fixed file | `NBT_LOG_FILE=/mnt/umass01200t7/nbt-aad-NN.log` in the env file (overrides the checkbox) |
+| 6WB road test | `<stick>/6wb-junction-drive.log` while the [6WB road test](#6wb-road-test) is enabled |
 | iDrive app | `<stick>/nbt-aad-app.log` with **Save logs to USB** ticked; always in slog (`slog2info \| grep NbtAadApp`) |
 | Daemon state for the app | `/dev/shmem/nbt-aad-state`: `idle\|connecting\|connected <pid> <overlay>` |
 | Gear seen by the app | `/dev/shmem/nbt-aad-gear` |
 | System log | `slog2info > /mnt/umass01200t7/slog.txt` (no Bluetooth stack messages; those aren't in slog) |
 
-Logs are synced to the stick every 2 s, so they survive a head-unit reset. Pull the stick only with the car off or
-after unticking the checkbox.
+Logs are synced to the stick every 2 s, so they survive a head-unit reset. Pull the stick with the car off or
+after stopping USB logging. For the 6WB road test, stop the daemon before pulling the stick.
 
 Useful daemon log lines:
 - `Build: v1.8.5-...`: which binary is running.
@@ -1802,7 +1803,7 @@ nbt-aad logs the first 40 C10/C20 messages raw (`[Knob] ... (CCS protocol)`).
 
 #### 6WB junction from a native map capture
 
-This opt-in experiment draws in the 6WB instrument cluster maneuver buffers `0x1F` / `0x20` (MOST `82/00`).
+This experiment draws in the 6WB instrument cluster maneuver buffers `0x1F` / `0x20` (MOST `82/00`).
 It uses the same NBT GPS fixes that the daemon sends to Android Auto, plus the active maneuver type and distance
 received from Android Auto. Consecutive fixes provide the approach heading. Near the turn (100 m), it draws the
 background roads in grey and a white arrow following the uniquely matching approach and exit. It uses the regular
@@ -1812,14 +1813,9 @@ their existing graphics.
 ##### 6WB road test
 
 Build `make nbt-aad` with the QNX 6.5 ARM toolchain and update the daemon in its normal installation directory.
-The test uses the capture command built into `nbt-aad`. Add these settings to the active `nbt-aad.env` and restart
-the daemon from the iDrive app before the drive.
-
-```ini
-NBT_CLUSTER=6wb
-NBT_KOMBI_NAV=1
-NBT_6WB_JUNCTION_DRIVE_TEST=1
-```
+The built-in capture is enabled by default for 6WB. The iDrive menu selects the cluster and controls navigation
+output. With 6WB and navigation already selected in iDrive, no additional settings are needed. Plug in a writable
+USB stick before starting the daemon to capture its startup log.
 
 While parked, open the BMW map in vehicle-follow mode if available, then start a route in Android Auto and drive.
 The test requests native KML for supported maneuvers within 450 m and tries to draw the result within 100 m.
@@ -1832,16 +1828,20 @@ draws until the daemon restarts. The matcher uses car GPS, which the app reads w
 Existing factory guidance priority still applies. `NBT_6WB_JUNCTION_EXPORTER` and `NBT_6WB_JUNCTION_KML` override
 the built-in capture when configured.
 
-The test writes `6wb-junction-drive.log` to the daemon data directory (`/var/opt/aa` on a hand install).
-`NBT_LOG_FILE` can select an existing custom log destination. The log records Android Auto packets, GPS fixes,
-exporter messages, KML layers and road geometry, match decisions, render submissions and reasons for fallback.
-The latest capture is kept in the data directory as `6wb-junction-last.kml`. Additional views have
-numbered suffixes. The HBTD lines record the source and retained path of each capture. Stop the test by removing
-`NBT_6WB_JUNCTION_DRIVE_TEST` from `nbt-aad.env` and restarting the daemon.
+The test writes `6wb-junction-drive.log` to the root of the first writable USB stick under `/mnt/umass*`.
+The dedicated USB log takes precedence over `NBT_LOG_FILE` and the Save logs to USB checkbox during the test.
+The log records Android Auto packets, GPS fixes, exporter messages, KML layers and road geometry, match decisions,
+render submissions and reasons for fallback. If the stick is connected after startup, the daemon detects it within
+five seconds and starts writing new entries there.
+
+A successful native export replaces `6wb-junction-last.kml` beside `nbt-aad` (`/opt/aa` on a hand install).
+Additional views have numbered suffixes. A failed export leaves the preceding capture in place. If the installation
+directory is read-only, the test can still process the KML in temporary storage and logs the failed save to USB.
+Set `NBT_6WB_JUNCTION_DRIVE_TEST=0` in `nbt-aad.env` and restart the daemon to stop the automatic test.
 
 | Environment variable | Purpose |
 | --- | --- |
-| `NBT_CLUSTER=6wb`, `NBT_KOMBI_NAV=1` | Select 6WB and enable the standard AA guidance output. |
+| `NBT_6WB_JUNCTION_DRIVE_TEST=0` | Disable the automatic 6WB road test. |
 | `NBT_6WB_JUNCTION_LOG=0` | Disable the 6WB junction trace outside the road test. It includes precise positions and may include road names. The road test always enables the trace. |
 | `NBT_6WB_JUNCTION_KML=/path/to/native.kml` | Replay a local native KML capture. The capture needs to cover the GPS fixes and the upcoming turn. |
 | `NBT_6WB_JUNCTION_ROADS=...` | Exact name of the KML `Folder` or `Document` confirmed to contain connected road centerlines. `LineString` elements need shared vertices at actual junctions. |

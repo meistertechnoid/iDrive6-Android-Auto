@@ -694,13 +694,28 @@ bool samePicture(const hudterm::Picture& a, const hudterm::Picture& b) {
 struct ExportFile {
     std::string directory;
     std::string file;
-    ExportFile() {
+    explicit ExportFile(bool retainBesideDaemon) {
 #if defined(__QNX__) || defined(__QNXNTO__)
+        if (retainBesideDaemon) {
+            if (createIn(nbt::appDir())) return;
+            printf("[6WBJ][DRIVE] cannot stage KML in %s: %s. Trying %s\n",
+                   nbt::appDir(), strerror(errno), nbt::dataDir());
+        }
         nbt::makeDataDir();
-        const std::string root = nbt::dataDir();
+        createIn(nbt::dataDir());
 #else
-        const std::string root = "/tmp";
+        (void)retainBesideDaemon;
+        createIn("/tmp");
 #endif
+    }
+    ~ExportFile() {
+        if (file.empty()) return;
+        for (unsigned view = 0; view < kMaxCaptureViews; ++view) unlink(capturePath(file, view).c_str());
+        rmdir(directory.c_str());
+    }
+
+private:
+    bool createIn(const std::string& root) {
         struct timespec time = {};
         clock_gettime(CLOCK_MONOTONIC, &time);
         for (unsigned attempt = 0; attempt < 8; ++attempt) {
@@ -711,15 +726,11 @@ struct ExportFile {
             if (mkdir(path.c_str(), 0700) == 0) {
                 directory = path;
                 file = directory + "/native.kml";
-                return;
+                return true;
             }
-            if (errno != EEXIST) return;
+            if (errno != EEXIST) break;
         }
-    }
-    ~ExportFile() {
-        if (file.empty()) return;
-        for (unsigned view = 0; view < kMaxCaptureViews; ++view) unlink(capturePath(file, view).c_str());
-        rmdir(directory.c_str());
+        return false;
     }
 };
 
@@ -772,7 +783,7 @@ bool exportMap(const std::string& exporter, bool internal, const Input& input, c
 void readCaptureViews(const std::string& base, const std::string& layer, bool drive, bool trace,
                       std::vector<Map>& maps, std::string& reason) {
 #if defined(__QNX__) || defined(__QNXNTO__)
-    const std::string archive = nbt::dataFile("6wb-junction-last.kml").c_str();
+    const std::string archive = drive ? nbt::appFile("6wb-junction-last.kml").c_str() : "";
     unsigned retained = 0;
 #endif
     unsigned view = 0;
@@ -791,7 +802,7 @@ void readCaptureViews(const std::string& base, const std::string& layer, bool dr
             if (rename(path.c_str(), saved.c_str()) == 0) {
                 ++retained;
                 printf("[6WBJ][DRIVE] capture view=%u saved=%s\n", view, saved.c_str());
-            } else printf("[6WBJ][DRIVE] cannot retain %s: %s\n", path.c_str(), strerror(errno));
+            } else printf("[6WBJ][DRIVE] cannot retain %s as %s: %s\n", path.c_str(), saved.c_str(), strerror(errno));
         }
 #endif
     }
@@ -979,9 +990,9 @@ void Worker::run() {
             if (!covered) {
                 maps.clear();
                 if (input.now >= retryAt) {
-                    ExportFile dump;
                     mapError.clear();
-                    if (dump.file.empty()) mapError = "cannot create export directory";
+                    ExportFile dump(driveTest_);
+                    if (dump.file.empty()) mapError = std::string("cannot create export directory: ") + strerror(errno);
                     else if (exportMap(exporter, internal, input, dump.file, trace_, stopping, this, mapError)) {
                         readCaptureViews(dump.file, layer_, driveTest_, trace_, maps, mapError);
                         if (!maps.empty()) {

@@ -135,6 +135,7 @@
 #include "tile_process.hpp"
 #include "cluster/clock_line.hpp"   // car local time for the cluster day/time line
 #include "cluster/nav_core.hpp"
+#include "cluster/profiles/guidance.hpp"
 #include "cluster/ric_media.hpp"
 #include "cluster/ric_list_client.hpp"
 #ifdef NBT_CLUSTER_VIDEO
@@ -2461,6 +2462,7 @@ extern "C" __attribute__((used)) const char kNbtAadVersionTag[] = "NBT-AAD-VERSI
 // usblog in the data dir, usb_log.hpp) makes us append to <stick>/nbt-aad.log on the first writable /mnt/umass* stick;
 // checked at start and every 5 s, so a stick plugged in later is picked up and a removed one is let go.
 static bool g_logForced = false;
+static bool g_junctionUsbLog = false;
 static char g_usbLogPath[192] = "";
 
 static bool logPersistent() { return g_logForced || g_usbLogPath[0] != 0; }
@@ -2519,7 +2521,7 @@ static void printHuVersion() {
 
 static void serviceUsbLog(bool atStart) {
     if (g_logForced) return;
-    const bool on = !g_noLog && nbt::usblog::enabled();
+    const bool on = !g_noLog && (g_junctionUsbLog || nbt::usblog::enabled());
     if (g_usbLogPath[0]) {
         char dir[192];
         snprintf(dir, sizeof(dir), "%s", g_usbLogPath);
@@ -2534,18 +2536,27 @@ static void serviceUsbLog(bool atStart) {
     char stick[128];
     if (!on || !nbt::usblog::findStick(stick, sizeof(stick))) return;
     char path[192];
-    nbt::usblog::logPath(path, sizeof(path), stick, nbt::usblog::kDaemonName, nbt::usblog::kMaxBytes,
+    const char* name = g_junctionUsbLog ? "6wb-junction-drive.log" : nbt::usblog::kDaemonName;
+    const char* source = g_junctionUsbLog ? "6WB junction drive test" : "Save logs to USB";
+    nbt::usblog::logPath(path, sizeof(path), stick, name, nbt::usblog::kMaxBytes,
                          nbt::usblog::keepCount(getenv("NBT_USB_LOG_KEEP")));
-    if (isatty(1)) printf("[Log] Save logs to USB is on: logging to %s\n", path);
-    fflush(stdout);
+    const int fd = open(path, O_WRONLY | O_APPEND | O_CREAT, 0666);
+    if (fd < 0) {
+        printf("[Log] cannot open %s: %s\n", path, strerror(errno));
+        return;
+    }
+    if (isatty(1)) printf("[Log] %s: logging to %s\n", source, path);
     if (g_ramLog) printf("[Log] USB stick found: logging to %s (the RAM log %s stops here)\n", path, nbt::ramlog::kDaemonPath);
     fflush(stdout);
-    if (!freopen(path, "a", stdout)) { stdoutToRamOrNull(); return; }
+    const int redirected = dup2(fd, STDOUT_FILENO);
+    if (fd != STDOUT_FILENO) close(fd);
+    if (redirected < 0) return;
+    clearerr(stdout);
     setvbuf(stdout, NULL, _IOLBF, 0);
-    dup2(fileno(stdout), 2);
+    dup2(STDOUT_FILENO, STDERR_FILENO);
     g_ramLog = false;
     snprintf(g_usbLogPath, sizeof(g_usbLogPath), "%s", path);
-    printf("---- nbt-aad log appended to %s (Save logs to USB, fsync every 2 s) ----\n", path);
+    printf("---- nbt-aad log appended to %s (%s, fsync every 2 s) ----\n", path, source);
     if (!atStart) {
         printf("  Build: " NBT_AAD_BUILD " (%s %s): USB stick found while running, earlier lines were not saved%s\n",
                __DATE__, __TIME__, g_ramUsed ? " here (see the RAM log)" : "");
@@ -2617,12 +2628,12 @@ int main(int argc, char* argv[]) {
     if (argc > 1 && !strcmp(argv[1], nbt::kombinav::wbjunction::kCaptureCommand))
         return nbt::kombinav::wbjunction::nativeCaptureMain(argc - 1, argv + 1);
     char clusterFlag[24];
-    const bool driveTest = argc <= 1 && nbt::junctionDriveTest() &&
-                           !strcmp(nbt::clusterProfile(clusterFlag, sizeof(clusterFlag)), "6wb");
+    g_junctionUsbLog = argc <= 1 && nbt::junctionDriveTest() &&
+        !strcmp(nbt::clusterProfile(clusterFlag, sizeof(clusterFlag), nbt::cluster::buildGuidanceProfile().name), "6wb");
     // "Disable logging (performance test)": set before the log redirection below, so the printf traces too cost
     // only a write to /dev/null. Only without arguments: the one-shot commands below keep their output.
     if (argc <= 1) {
-        g_noLog = !driveTest && nbt::noLogWanted(getenv("NBT_NO_LOG"), nbt::flagSet(nbt::kNoLogFlagName));
+        g_noLog = !g_junctionUsbLog && nbt::noLogWanted(getenv("NBT_NO_LOG"), nbt::flagSet(nbt::kNoLogFlagName));
         if (g_noLog) stdoutToNull();
     }
     // pf_aa built in (src/pf_aa_embed.cpp): nbt-aad --pf-install | --pf-check | --pf-uninstall [--pf/--env/--backup f].
@@ -2670,23 +2681,10 @@ int main(int argc, char* argv[]) {
         nbt::printNbtAadLicense();
         return 0;
     }
-    // NBT_LOG_FILE=/mnt/umass01200t7/nbt-aad-live.log: log straight to that file (fsync'd every 2 s by the main
-    // loop). Otherwise the "Save logs to USB" checkbox decides (serviceUsbLog).
+    // The 6WB road test uses its own USB log. Other runs use NBT_LOG_FILE or the iDrive USB checkbox.
     const char* log_file = getenv("NBT_LOG_FILE");
-    char driveLogPath[192];
-    if (driveTest && !(log_file && *log_file)) {
-        nbt::makeDataDir();
-        nbt::usblog::logPath(driveLogPath, sizeof(driveLogPath), nbt::dataDir(), "6wb-junction-drive.log");
-        log_file = driveLogPath;
-    }
-    if (log_file && *log_file) {
+    if (!g_junctionUsbLog && log_file && *log_file)
         g_logForced = (freopen(log_file, "a", stdout) != NULL);
-        if (g_logForced && driveTest) dup2(fileno(stdout), STDERR_FILENO);
-        if (!g_logForced && driveTest) {
-            fprintf(stderr, "[6WBJ][DRIVE] cannot open persistent log %s: %s\n", log_file, strerror(errno));
-            stdoutToRamOrNull();
-        }
-    }
     else serviceUsbLog(true);
     if (!logPersistent() && stdoutIsNull()) stdoutToRamOrNull();   // started by the iDrive app with no USB log
     nbt::installProcessGuards();   // first: line-buffered log, SIGPIPE ignored, fatal-signal report (setvbuf must precede any output)

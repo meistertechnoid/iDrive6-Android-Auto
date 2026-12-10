@@ -81,7 +81,7 @@ void checkJunctionBuffer(const char* exporter, bool refuse = false) {
     printf("[TEST] synthetic 6WB junction source=%s\n", exporter ? "exporter stub" : "KML fixture");
     setenv("NBT_6WB_JUNCTION_KML", kJunctionFixture, 1);
     unsetenv("NBT_6WB_JUNCTION_ROADS");
-    setenv("NBT_6WB_JUNCTION_DRIVE_TEST", "1", 1);
+    unsetenv("NBT_6WB_JUNCTION_DRIVE_TEST");
     unsetenv("NBT_6WB_JUNCTION_LOG");
     if (exporter) setenv("NBT_6WB_JUNCTION_EXPORTER", exporter, 1);
     else unsetenv("NBT_6WB_JUNCTION_EXPORTER");
@@ -548,7 +548,12 @@ int main(int argc, char** argv) {
     checkJunctionBuffer(executable);
     checkJunctionBuffer(executable, true);
     setenv("NBT_6WB_JUNCTION_LOG", "0", 1);
+    assert(wbjunction::Worker().enabled());
+    assert(wbjunction::Worker().trace());
+    setenv("NBT_6WB_JUNCTION_DRIVE_TEST", "0", 1);
+    assert(!wbjunction::Worker().enabled());
     assert(!wbjunction::Worker().trace());
+    unsetenv("NBT_6WB_JUNCTION_DRIVE_TEST");
     unsetenv("NBT_6WB_JUNCTION_LOG");
     puts("test_6wb OK");
 }
