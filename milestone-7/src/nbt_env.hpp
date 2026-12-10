@@ -217,6 +217,8 @@ inline const char* clusterProfile(char* flag, size_t size, const char* fallback 
     if (!(profile && *profile) && flagText("cluster", flag, size)) profile = flag;
     return profile && *profile ? profile : fallback;
 }
+
+inline bool junctionDriveTest() { return envFlag("NBT_6WB_JUNCTION_DRIVE_TEST") == 1; }
 // "CarPlay compatibility" (iDrive Settings checkbox, rhmiapp-54-cpcompat; flag kCpCompatFlagName, a hand-made one
 // also counts; NBT_CP_COMPAT=1 / 0 wins either way, same words as NBT_USB). Off by default: for cars that use the
 // factory CarPlay as well as Android Auto (issue #156). On = the three CarPlay fixes: Android Auto yields

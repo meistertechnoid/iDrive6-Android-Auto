@@ -68,6 +68,9 @@ def exercise(binary, mode):
         params = [("sViewId", 2), ("iLongitude", 1), ("iLatitude", 1), ("fAltitude", 2),
                   ("fHeading", 2), ("fTilt", 2), ("fScale", 2)]
         args = ["48.1", "11.5", "190", str(output)] if mode == "center" else ["--dump", str(output)]
+        if mode == "drive":
+            env["NBT_6WB_HBTD_VIEW"] = ""
+            args = ["--drive", "48.1", "11.5", "190", str(output)]
         with subprocess.Popen([binary] + args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
             try:
                 client, _ = listener.accept()
@@ -88,6 +91,8 @@ def exercise(binary, mode):
                     result = take_invocation(stream, 7, [b"kml\0"])
                     fresh.parent.mkdir()
                     fresh.write_bytes(KML if mode != "partial" else KML[:-7])
+                    if mode == "drive":
+                        (fresh.parent / "second.kml").write_bytes(KML.replace(b"Synthetic", b"Second view"))
                     client.sendall(result)
                     log, _ = child.communicate(timeout=6)
             finally:
@@ -97,12 +102,17 @@ def exercise(binary, mode):
         assert stale.is_file()
         if mode == "partial":
             assert child.returncode != 0 and not output.exists(), log
+        elif mode == "drive":
+            assert child.returncode == 0, log
+            captured = {output.read_bytes(), (root / "out.1.kml").read_bytes()}
+            assert captured == {KML, KML.replace(b"Synthetic", b"Second view")}
+            assert b"using existing map views" in log
         else:
             assert child.returncode == 0 and output.read_bytes() == KML, log
         print(log.decode().strip())
 
 
 if __name__ == "__main__":
-    for scenario in ("dump", "center", "partial"):
+    for scenario in ("dump", "center", "drive", "partial"):
         exercise(sys.argv[1], scenario)
     print("test_6wb_hbtd OK")

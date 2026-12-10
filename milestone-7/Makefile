@@ -81,6 +81,7 @@ SRCS = src/main.cpp \
        src/cluster/hud_terminal.cpp \
        src/cluster/6wb_display.cpp \
        src/cluster/6wb_junction.cpp \
+       src/cluster/6wb_capture.cpp \
        src/cluster/hud6wa_display.cpp \
        src/cluster/ric_media.cpp \
        src/cluster/ric_list_client.cpp \
@@ -194,8 +195,9 @@ vinprobe: tools/vinprobe.cpp src/alt_wifi.hpp src/wfd_own.hpp
 	$(CXX) $(CXXFLAGS) -o $@ tools/vinprobe.cpp -lsocket -lang-c++
 
 # QNX loopback client for the two MapViewer callbacks used by 6WB junction capture.
-nbt_junction_kml: tools/nbt_junction_kml.cpp tools/nbt_hbtd.hpp
-	$(CXX) $(CXXFLAGS) -o $@ tools/nbt_junction_kml.cpp -lsocket -lang-c++
+CAPTURE_SRCS = tools/nbt_junction_kml.cpp src/cluster/6wb_capture.cpp
+nbt_junction_kml: $(CAPTURE_SRCS) src/cluster/6wb_capture.hpp src/cluster/6wb_hbtd.hpp
+	$(CXX) $(CXXFLAGS) -o $@ $(CAPTURE_SRCS) -lsocket -lang-c++
 
 wfd_probe: tools/wfd_probe.cpp src/alt_wifi.hpp src/wireless_setup.hpp
 	@echo [CXX] tools/wfd_probe.cpp

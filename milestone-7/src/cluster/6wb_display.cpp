@@ -102,7 +102,7 @@ Display6wb::Display6wb(Port& port, bool shadow, bool (*readStreetScroll)(), Hud6
       projection_(projection ? new Display6wb(*projection, shadow, readStreetScroll, mode, NULL, true) : NULL),
       projectionRetry_(0), streetWindow_(wb::NativeStreetWidth, 1.5, 0.5, wb::nativeStreetAdvance),
       hudStreetWindow_(24, 1.5, 0.5),
-      log_(NULL), logUser_(NULL), loggedBitmapFailure_(false) { resetSurface(); }
+      log_(NULL), logUser_(NULL), junctionRejected_(false), loggedBitmapFailure_(false) { resetSurface(); }
 
 Display6wb::~Display6wb() { delete projection_; }
 
@@ -214,7 +214,14 @@ void Display6wb::renderProjection(const NavView& v, double now, const NavView* p
 Display6wb::Result Display6wb::render(const NavView& v, double now, const NavView* pendingStep) {
     renderProjection(v, now, pendingStep);
     if (!shadow_) {
-        if (port_.status() == kFailed) return kRejected;
+        if (port_.status() == kFailed) {
+            if (!junctionRevision_) return kRejected;
+            junctionRejected_ = true;
+            printf("[6WBJ][DRAW] step=%u result=terminal_failed fallback=arrow junction_updates=disabled\n", last_.step_seq);
+            port_.reset();
+            resetSurface();
+            if (port_.status() == kFailed) return kRejected;
+        }
         if (port_.status() == kOffline) return kLink;
         if (factoryActive() || port_.waiting(kSlotMain)) return kOk;
     }
@@ -310,7 +317,7 @@ Display6wb::Result Display6wb::render(const NavView& v, double now, const NavVie
     Picture junctionPicture;
     uint64_t junctionRevision = 0;
     const bool clusterSurface = !projected && (hudMode_ != k6wbHudF30 || w >= kArrowBox.x1 + 1);
-    if (clusterSurface && !pendingStep && !far && hasMetres && metres <= kJunctionM)
+    if (clusterSurface && !junctionRejected_ && !pendingStep && !far && hasMetres && metres <= kJunctionM)
         junction_.picture(v.step_seq, v.aa_type, now, junctionPicture, junctionRevision);
     const size_t arrowOffset = batch.calls.size();
     const bool redrawArrow = fresh || junctionRevision != junctionRevision_ || far != far_ || v.aa_type != last_.aa_type ||
@@ -326,9 +333,18 @@ Display6wb::Result Display6wb::render(const NavView& v, double now, const NavVie
         shieldBuffer = wb::drawRoadShield(batch, shieldBuffer, shield);
     }
 
+    const auto normalArrow = [&](Batch& calls) {
+        const ShapeSpec spec = shapeFor(v.aa_type, v.has_exit_angle, v.exit_angle);
+        const int number = v.has_exit_number && v.exit_number >= 1 && v.exit_number <= 99 ? (int)v.exit_number : 0;
+        Picture picture;
+        if (projected) picture = wb::hudPicture(spec, number, far, box, separate_);
+        else if (far) wb::farPicture(spec, number, kWhite, kGrey, picture);
+        else wb::maneuverPicture(spec, number, kArrowBox, kWhite, kGrey, picture);
+        drawLayer(calls, arrow, ArrowA, ArrowB, picture, fresh, projected);
+    };
     bool budgetFallback = false;
+    Batch arrowCalls;
     if (redrawArrow) {
-        Batch arrowCalls;
         if (junctionRevision) {
             drawLayer(arrowCalls, arrow, ArrowA, ArrowB, junctionPicture, fresh);
             if (batch.calls.size() + arrowCalls.calls.size() > kMaxBatch) {
@@ -338,19 +354,22 @@ Display6wb::Result Display6wb::render(const NavView& v, double now, const NavVie
                 arrowCalls.calls.clear();
             }
         }
-        if (!junctionRevision) {
-            const ShapeSpec spec = shapeFor(v.aa_type, v.has_exit_angle, v.exit_angle);
-            const int number = v.has_exit_number && v.exit_number >= 1 && v.exit_number <= 99 ? (int)v.exit_number : 0;
-            Picture picture;
-            if (projected) picture = wb::hudPicture(spec, number, far, box, separate_);
-            else if (far) wb::farPicture(spec, number, kWhite, kGrey, picture);
-            else wb::maneuverPicture(spec, number, kArrowBox, kWhite, kGrey, picture);
-            drawLayer(arrowCalls, arrow, ArrowA, ArrowB, picture, fresh, projected);
-        }
+        if (!junctionRevision) normalArrow(arrowCalls);
         batch.calls.insert(batch.calls.begin() + arrowOffset, arrowCalls.calls.begin(), arrowCalls.calls.end());
     }
     const bool submit = !shadow_ && !batch.calls.empty();
-    const SubmitResult result = submit ? port_.submit(batch) : kQueued;
+    SubmitResult result = submit ? port_.submit(batch) : kQueued;
+    if (result == kRefused && redrawArrow && junctionRevision) {
+        printf("[6WBJ][DRAW] step=%u result=refused fallback=arrow junction_updates=disabled\n", v.step_seq);
+        junctionRejected_ = true;
+        junctionRevision = 0;
+        arrow = arrow_;
+        batch.calls.erase(batch.calls.begin() + arrowOffset, batch.calls.begin() + arrowOffset + arrowCalls.calls.size());
+        arrowCalls.calls.clear();
+        normalArrow(arrowCalls);
+        batch.calls.insert(batch.calls.begin() + arrowOffset, arrowCalls.calls.begin(), arrowCalls.calls.end());
+        result = port_.submit(batch);
+    }
     if (!projected && redrawArrow && junction_.trace())
         printf("[6WBJ][DRAW] step=%u pos=%u type=%d distance_m=%.2f revision=%llu polygons=%u terminal=82/00 "
                "old=0x%02X new=0x%02X calls=%u mode=%s budget_fallback=%d result=%s\n",

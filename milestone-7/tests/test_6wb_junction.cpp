@@ -15,6 +15,9 @@ int main() {
     assert(!readMap(fixture, "", false, map, reason));
     assert(readMap(fixture, "Roads", true, map, reason));
     assert(map.roads.size() == 4 && map.roads[1].direction == 1);
+    Map driveMap;
+    assert(readMap(fixture, "", false, driveMap, reason, true));
+    assert(driveMap.roads.size() == map.roads.size() && driveMap.roads[1].direction == 1);
 
     Input input;
     input.step = 2;

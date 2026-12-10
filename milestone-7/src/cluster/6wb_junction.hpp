@@ -36,7 +36,8 @@ struct Map {
 };
 
 // Select an explicitly reviewed road layer in the BMW diagnostic KML.
-bool readMap(const char* path, const std::string& roadLayer, bool trace, Map& map, std::string& error);
+bool readMap(const char* path, const std::string& roadLayer, bool trace, Map& map, std::string& error,
+             bool allowBmdStyle = false);
 bool pictureFor(const Map& map, const Input& input, const hudterm::Rect& box, bool trace,
                 hudterm::Picture& picture, std::string& reason);
 
@@ -50,7 +51,7 @@ public:
     void stop();
     void offer(const Input* input, const hudterm::Rect& box);
     bool picture(uint32_t step, int type, double now, hudterm::Picture& picture, uint64_t& revision);
-    bool enabled() const { return !file_.empty() || !exporter_.empty(); }
+    bool enabled() const { return driveTest_ || !file_.empty() || !exporter_.empty(); }
     bool trace() const { return trace_; }
 
 private:
@@ -61,7 +62,7 @@ private:
     void run();
 
     const std::string file_, layer_, exporter_;
-    const bool trace_;
+    const bool driveTest_, trace_;
     pthread_mutex_t mutex_;
     pthread_cond_t update_;
     pthread_t thread_;

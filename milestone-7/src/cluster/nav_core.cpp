@@ -753,6 +753,7 @@ void KombiNav::start(most::Client* most) {
         port_ = profile->port;
     }
     forced_ = envFlag("NBT_KOMBI_NAV");
+    if (forced_ < 0 && !strcmp(profile_name, "6wb") && nbt::junctionDriveTest()) forced_ = 1;
     const char* e = getenv("NBT_KOMBI_NAV_HANDLE");
     if (e && *e) handle_ = (uint32_t)strtoul(e, NULL, 0);
     e = getenv("NBT_KOMBI_NAV_HOST");

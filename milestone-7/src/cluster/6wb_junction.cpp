@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "cluster/6wb_junction.hpp"
+#include "cluster/6wb_capture.hpp"
 #include "cluster/6wb_route.hpp"
+#include "nbt_env.hpp"
 #include "nbt_paths.hpp"
 
 #include <algorithm>
@@ -121,26 +123,27 @@ const char* attribute(const char** attributes, const char* name) {
 
 struct Collector {
     struct Scope {
-        size_t depth;
+        size_t depth, lines;
         std::string name;
-        explicit Scope(size_t d) : depth(d) {}
+        explicit Scope(size_t d) : depth(d), lines(0) {}
     };
     Xml& xml;
     Xml::Parser parser;
     const std::string& wanted;
-    const bool trace;
+    const bool trace, bmdStyle;
     Map& map;
     std::vector<std::string> stack;
     std::vector<Scope> scopes;
     std::vector<Road> roads;
-    std::string field, property, placemark;
-    size_t capture, depth, lines, rejected;
+    std::string field, property, placemark, style;
+    size_t capture, depth, lines, rejected, malformedPlacemark;
     int direction, layer;
     bool explicitLayer, selected, matchedLayer, kml;
     const char* error;
 
-    Collector(Xml& x, Xml::Parser p, const std::string& w, bool t, Map& m)
-        : xml(x), parser(p), wanted(w), trace(t), map(m), capture(0), depth(0), lines(0), rejected(0),
+    Collector(Xml& x, Xml::Parser p, const std::string& w, bool t, Map& m, bool bmd)
+        : xml(x), parser(p), wanted(w), trace(t), bmdStyle(bmd && w.empty()), map(m),
+          capture(0), depth(0), lines(0), rejected(0), malformedPlacemark(0),
           direction(0), layer(0), explicitLayer(false), selected(false), matchedLayer(false), kml(false), error(NULL) {}
 
     void open(const char* name, const char** attributes) {
@@ -155,13 +158,15 @@ struct Collector {
             direction = layer = 0;
             explicitLayer = false;
             selected = false;
+            malformedPlacemark = 0;
             roads.clear();
             placemark.clear();
+            style.clear();
             for (size_t i = 0; i < scopes.size(); ++i)
                 if (!wanted.empty() && scopes[i].name == wanted) selected = true;
         }
         if (tag == "Data" || tag == "SimpleData") property = attribute(attributes, "name");
-        if (n > 1 && ((tag == "coordinates" && stack[n-2] == "LineString") || tag == "name" ||
+        if (n > 1 && ((tag == "coordinates" && stack[n-2] == "LineString") || tag == "name" || tag == "styleUrl" ||
                       tag == "value" || tag == "SimpleData")) {
             field.clear();
             capture = n;
@@ -181,7 +186,8 @@ struct Collector {
                 } else if (depth && n == depth + 1) placemark = trim(field);
             } else if (tag == "coordinates") {
                 ++lines;
-                if (selected) {
+                for (size_t i = 0; i < scopes.size(); ++i) ++scopes[i].lines;
+                if (depth && (selected || bmdStyle)) {
                     std::istringstream stream(field);
                     std::string token;
                     Road road;
@@ -191,8 +197,10 @@ struct Collector {
                         if (road.points.empty() || !(road.points.back() == point)) road.points.push_back(point);
                     }
                     if (road.points.size() > 1) roads.push_back(road);
-                    else ++rejected;
+                    else ++malformedPlacemark;
                 }
+            } else if (tag == "styleUrl" && depth && n == depth + 1) {
+                style = trim(field);
             } else if (depth && property == "oneway") {
                 const std::string value = trim(field);
                 direction = value == "-1" ? -1 : (value == "yes" || value == "true" || value == "1" ? 1 : 0);
@@ -207,11 +215,14 @@ struct Collector {
         }
         if (tag == "Data" || tag == "SimpleData") property.clear();
         if (tag == "Placemark") {
-            for (size_t i = 0; i < roads.size(); ++i) {
+            // NavigationBasic's KML writer uses this style for BMD road lines.
+            selected = selected || (bmdStyle && style == "#BmdRoadLineStyle");
+            if (selected) rejected += malformedPlacemark;
+            for (size_t i = 0; selected && i < roads.size(); ++i) {
                 Road& road = roads[i];
                 road.direction = direction;
-                if (trace) printf("[6WBJ][NBT] road=%u name=%s points=%u oneway=%d has_level=%d level=%d\n",
-                                  (unsigned)map.roads.size(), placemark.c_str(), (unsigned)road.points.size(),
+                if (trace) printf("[6WBJ][NBT] road=%u name=%s style=%s points=%u oneway=%d has_level=%d level=%d\n",
+                                  (unsigned)map.roads.size(), placemark.c_str(), style.c_str(), (unsigned)road.points.size(),
                                   direction, (int)explicitLayer, layer);
                 for (size_t p = 0; p < road.points.size(); ++p) {
                     Coord& point = road.points[p];
@@ -223,7 +234,12 @@ struct Collector {
             }
             depth = 0;
         }
-        if (!scopes.empty() && scopes.back().depth == n) scopes.pop_back();
+        if (!scopes.empty() && scopes.back().depth == n) {
+            if (trace && scopes.back().lines)
+                printf("[6WBJ][NBT] %s=%s line_strings=%u\n", tag.c_str(), scopes.back().name.c_str(),
+                       (unsigned)scopes.back().lines);
+            scopes.pop_back();
+        }
         stack.pop_back();
     }
 
@@ -257,7 +273,7 @@ bool Coord::operator<(const Coord& other) const {
 }
 bool Coord::operator==(const Coord& other) const { return lat == other.lat && lon == other.lon && level == other.level; }
 
-bool readMap(const char* path, const std::string& roadLayer, bool trace, Map& map, std::string& error) {
+bool readMap(const char* path, const std::string& roadLayer, bool trace, Map& map, std::string& error, bool allowBmdStyle) {
     map.roads.clear();
     error.clear();
     std::ifstream input(path, std::ios::binary);
@@ -267,7 +283,7 @@ bool readMap(const char* path, const std::string& roadLayer, bool trace, Map& ma
     Xml::Parser parser = xml.create(NULL);
     if (!parser) { error = "cannot allocate KML parser"; return false; }
     Map result;
-    Collector collector(xml, parser, roadLayer, trace, result);
+    Collector collector(xml, parser, roadLayer, trace, result, allowBmdStyle);
     xml.data(parser, &collector);
     xml.elements(parser, Collector::start, Collector::end);
     xml.characters(parser, Collector::text);
@@ -287,7 +303,9 @@ bool readMap(const char* path, const std::string& roadLayer, bool trace, Map& ma
                       path, total, (unsigned)collector.lines, (unsigned)result.roads.size(), (unsigned)collector.rejected);
     if (error.empty() && (!ok || input.bad() || !input.eof() || !collector.kml))
         error = collector.error ? collector.error : "invalid or incomplete KML";
-    if (error.empty() && (roadLayer.empty() || !collector.matchedLayer)) error = "confirmed road layer not selected";
+    if (error.empty() && !collector.bmdStyle && (roadLayer.empty() || !collector.matchedLayer))
+        error = "confirmed road layer not selected";
+    if (error.empty() && collector.bmdStyle && result.roads.empty()) error = "no BMW BMD road lines in native KML";
     if (error.empty() && (result.roads.empty() || collector.rejected)) error = "road layer missing or malformed";
     if (!error.empty()) return false;
     map.roads.swap(result.roads);
@@ -700,12 +718,12 @@ struct ExportFile {
     }
     ~ExportFile() {
         if (file.empty()) return;
-        unlink(file.c_str());
+        for (unsigned view = 0; view < kMaxCaptureViews; ++view) unlink(capturePath(file, view).c_str());
         rmdir(directory.c_str());
     }
 };
 
-bool exportMap(const std::string& exporter, const Input& input, const std::string& file, bool trace,
+bool exportMap(const std::string& exporter, bool internal, const Input& input, const std::string& file, bool trace,
                bool (*stopping)(void*), void* user, std::string& error) {
     const LocationFix& fix = input.fixes.back();
     char lat[24], lon[24], reach[24];
@@ -714,7 +732,10 @@ bool exportMap(const std::string& exporter, const Input& input, const std::strin
     snprintf(reach, sizeof(reach), "%.0f", input.metres + 110.0);
     if (trace) printf("[6WBJ][NBT] request step=%u pos=%u lat=%s lon=%s radius_m=%s exporter=%s output=%s\n",
                       input.step, input.position, lat, lon, reach, exporter.c_str(), file.c_str());
-    char* args[] = {const_cast<char*>(exporter.c_str()), lat, lon, reach, const_cast<char*>(file.c_str()), NULL};
+    char* command[] = {const_cast<char*>(exporter.c_str()), const_cast<char*>(kCaptureCommand),
+                       const_cast<char*>("--drive"), lat, lon, reach, const_cast<char*>(file.c_str()), NULL};
+    char* external[] = {command[0], lat, lon, reach, command[6], NULL};
+    char** args = internal ? command : external;
     pid_t pid = -1;
     int spawnError = posix_spawn(&pid, exporter.c_str(), NULL, NULL, args, environ);
     if (spawnError == -1) spawnError = errno;
@@ -748,11 +769,70 @@ bool exportMap(const std::string& exporter, const Input& input, const std::strin
     return false;
 }
 
+void readCaptureViews(const std::string& base, const std::string& layer, bool drive, bool trace,
+                      std::vector<Map>& maps, std::string& reason) {
+#if defined(__QNX__) || defined(__QNXNTO__)
+    const std::string archive = nbt::dataFile("6wb-junction-last.kml").c_str();
+    unsigned retained = 0;
+#endif
+    unsigned view = 0;
+    for (; view < kMaxCaptureViews; ++view) {
+        const std::string path = capturePath(base, view);
+        if (view && access(path.c_str(), F_OK) == -1) break;
+        Map map;
+        if (readMap(path.c_str(), layer, trace, map, reason, drive)) {
+            maps.push_back(Map());
+            maps.back().roads.swap(map.roads);
+        }
+        else if (trace) printf("[6WBJ][NBT] rejected view=%u path=%s reason=%s\n", view, path.c_str(), reason.c_str());
+#if defined(__QNX__) || defined(__QNXNTO__)
+        if (drive) {
+            const std::string saved = capturePath(archive, view);
+            if (rename(path.c_str(), saved.c_str()) == 0) {
+                ++retained;
+                printf("[6WBJ][DRIVE] capture view=%u saved=%s\n", view, saved.c_str());
+            } else printf("[6WBJ][DRIVE] cannot retain %s: %s\n", path.c_str(), strerror(errno));
+        }
+#endif
+    }
+#if defined(__QNX__) || defined(__QNXNTO__)
+    if (retained && retained == view)
+        for (; view < kMaxCaptureViews; ++view) unlink(capturePath(archive, view).c_str());
+#endif
+    if (!maps.empty()) reason.clear();
+}
+
+bool matchCaptureViews(const std::vector<Map>& maps, const Input& input, const hudterm::Rect& box, bool trace,
+                       hudterm::Picture& result, std::string& reason) {
+    bool ambiguous = false;
+    for (size_t i = 0; i < maps.size(); ++i) {
+        hudterm::Picture candidate;
+        std::string decision;
+        const bool found = pictureFor(maps[i], input, box, trace, candidate, decision);
+        if (trace && maps.size() > 1)
+            printf("[6WBJ][MATCH] step=%u pos=%u candidate_view=%u reason=%s\n",
+                   input.step, input.position, (unsigned)i, decision.c_str());
+        if (decision == "multiple possible turns" || decision == "ambiguous GPS match") ambiguous = true;
+        if (result.empty()) {
+            result.swap(candidate);
+            reason = decision;
+        } else if (found && !samePicture(result, candidate)) {
+            ambiguous = true;
+        }
+    }
+    if (ambiguous && maps.size() > 1) {
+        result.clear();
+        reason = "native views do not agree on an unambiguous turn";
+    }
+    return !result.empty();
+}
+
 } // namespace
 
 Worker::Worker()
     : file_(env("NBT_6WB_JUNCTION_KML")), layer_(env("NBT_6WB_JUNCTION_ROADS")),
-      exporter_(env("NBT_6WB_JUNCTION_EXPORTER")), trace_(env("NBT_6WB_JUNCTION_LOG") != "0"),
+      exporter_(env("NBT_6WB_JUNCTION_EXPORTER")), driveTest_(nbt::junctionDriveTest()),
+      trace_(driveTest_ || env("NBT_6WB_JUNCTION_LOG") != "0"),
       started_(false), stop_(false), pending_(false), active_(false), generation_(0), revision_(0),
       box_(), readyStep_(0), readyType_(0), readyTime_(0), waiting_("no active maneuver") {
     pthread_mutex_init(&mutex_, NULL);
@@ -767,8 +847,9 @@ Worker::~Worker() {
 
 void Worker::start() {
     if (started_) return;
-    if (trace_) printf("[6WBJ] enabled=%d native=%d file=%s road_layer=%s scope=6WB-cluster\n",
-                      (int)enabled(), (int)!exporter_.empty(), file_.c_str(), layer_.c_str());
+    if (trace_) printf("[6WBJ] enabled=%d drive_test=%d source=%s file=%s road_layer=%s scope=6WB-cluster\n",
+                      (int)enabled(), (int)driveTest_, !exporter_.empty() ? "custom exporter" : !file_.empty() ? "snapshot" :
+                      driveTest_ ? "built-in BMW HBTD" : "none", file_.c_str(), layer_.c_str());
     if (!enabled()) return;
     stop_ = false;
     const int error = pthread_create(&thread_, NULL, entry, this);
@@ -854,7 +935,9 @@ bool Worker::stopping(void* self) {
 }
 
 void Worker::run() {
-    Map map;
+    std::vector<Map> maps;
+    const bool internal = driveTest_ && exporter_.empty() && file_.empty();
+    const std::string exporter = internal ? nbt::daemonPath() : exporter_;
     struct stat cached = {};
     bool haveStamp = false;
     LocationFix exportedAt;
@@ -866,16 +949,16 @@ void Worker::run() {
         pthread_mutex_lock(&mutex_);
         while (!stop_ && !pending_) pthread_cond_wait(&update_, &mutex_);
         if (stop_) { pthread_mutex_unlock(&mutex_); return; }
-        const Input input(input_);
+        Input input(input_);
         const hudterm::Rect box = box_;
         const uint64_t generation = generation_;
         pending_ = false;
         pthread_mutex_unlock(&mutex_);
 
-        if (exporter_.empty()) {
+        if (exporter.empty()) {
             struct stat status;
             if (stat(file_.c_str(), &status) != 0 || !S_ISREG(status.st_mode)) {
-                map.roads.clear();
+                maps.clear();
                 mapError = "no native KML snapshot";
                 haveStamp = false;
             } else if (!haveStamp || status.st_dev != cached.st_dev || status.st_ino != cached.st_ino ||
@@ -884,20 +967,24 @@ void Worker::run() {
                 haveStamp = true;
                 if (trace_) printf("[6WBJ][NBT] snapshot file=%s bytes=%lld mtime=%lld\n", file_.c_str(),
                                    (long long)status.st_size, (long long)status.st_mtime);
-                readMap(file_.c_str(), layer_, trace_, map, mapError);
+                maps.clear();
+                Map map;
+                if (readMap(file_.c_str(), layer_, trace_, map, mapError, driveTest_)) maps.push_back(map);
             }
         } else {
             const LocationFix& fix = input.fixes.back();
             const double moved = length(Local(fix).point(Coord(exportedAt.lat_e7, exportedAt.lon_e7)));
-            const bool covered = !map.roads.empty() && moved <= 65 && moved + input.metres + 45 <= exportedRadius;
+            const bool covered = !maps.empty() && moved <= 65 && moved + input.metres + 45 <= exportedRadius &&
+                                 (!internal || input.now < retryAt);
             if (!covered) {
-                map.roads.clear();
+                maps.clear();
                 if (input.now >= retryAt) {
                     ExportFile dump;
                     mapError.clear();
                     if (dump.file.empty()) mapError = "cannot create export directory";
-                    else if (exportMap(exporter_, input, dump.file, trace_, stopping, this, mapError)) {
-                        if (readMap(dump.file.c_str(), layer_, trace_, map, mapError)) {
+                    else if (exportMap(exporter, internal, input, dump.file, trace_, stopping, this, mapError)) {
+                        readCaptureViews(dump.file, layer_, driveTest_, trace_, maps, mapError);
+                        if (!maps.empty()) {
                             exportedAt = fix;
                             exportedRadius = input.metres + 110;
                         }
@@ -909,9 +996,23 @@ void Worker::run() {
             } else mapError.clear();
         }
 
+        // A live capture can take seconds. Match against the current position if the turn is still active.
+        pthread_mutex_lock(&mutex_);
+        const bool current = active_ && generation == generation_ && sameBox(box, box_) && !stop_;
+        if (current) input = input_;
+        pthread_mutex_unlock(&mutex_);
+        if (!current) {
+            if (trace_) printf("[6WBJ][MATCH] step=%u pos=%u result=discarded reason=maneuver changed during capture\n",
+                               input.step, input.position);
+            continue;
+        }
+        struct timespec matching = {};
+        clock_gettime(CLOCK_MONOTONIC, &matching);
+        const double now = matching.tv_sec + matching.tv_nsec / 1e9;
+        input.now = std::max(input.now, now);
         hudterm::Picture result;
         std::string reason = mapError;
-        const bool found = mapError.empty() && pictureFor(map, input, box, trace_, result, reason);
+        const bool found = mapError.empty() && matchCaptureViews(maps, input, box, trace_, result, reason);
         if (!found) result.clear();
 
         pthread_mutex_lock(&mutex_);

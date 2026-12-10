@@ -248,8 +248,8 @@ check: run-test_6wb_hbtd
 run-test_6wb_hbtd: $(OUT)/nbt_junction_kml
 	python3 test_6wb_hbtd.py $(OUT)/nbt_junction_kml
 
-$(OUT)/nbt_junction_kml: $(ROOT)/tools/nbt_junction_kml.cpp $(ROOT)/tools/nbt_hbtd.hpp | $(OUT)
-	$(HOST_CXX) $(CXXFLAGS) -o $@ $<
+$(OUT)/nbt_junction_kml: $(ROOT)/tools/nbt_junction_kml.cpp $(ROOT)/src/cluster/6wb_capture.cpp $(ROOT)/src/cluster/6wb_capture.hpp $(ROOT)/src/cluster/6wb_hbtd.hpp | $(OUT)
+	$(HOST_CXX) $(CXXFLAGS) -o $@ $(filter %.cpp,$^)
 
 # speexdsp object, shared by the tests that need it (plain and TSAN builds).
 $(OUT)/speex.o: $(SPEEX) | $(OUT)

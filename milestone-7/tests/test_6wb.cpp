@@ -29,6 +29,7 @@ public:
     Status state = kReady;
     uint32_t generation = 1;
     uint32_t failures = 0;
+    bool refuseNext = false;
     int width = 0, height = 0;
     Status status() const { return state; }
     uint32_t epoch() const { return generation; }
@@ -38,6 +39,7 @@ public:
     bool waitIdle(uint32_t) { return true; }
     void reset() {}
     SubmitResult submit(const Batch& next) {
+        if (refuseNext) { refuseNext = false; return kRefused; }
         const Config config = Display6wb::config();
         assert(next.calls.size() <= config.maxBatch);
         for (size_t i = 0; i < next.calls.size(); ++i) assert(callOk(next.calls[i], config.handles));
@@ -75,10 +77,11 @@ public:
 
 const char* const kJunctionFixture = "tests/fixtures/junction_6wb_synthetic.kml";
 
-void checkJunctionBuffer(const char* exporter) {
+void checkJunctionBuffer(const char* exporter, bool refuse = false) {
     printf("[TEST] synthetic 6WB junction source=%s\n", exporter ? "exporter stub" : "KML fixture");
     setenv("NBT_6WB_JUNCTION_KML", kJunctionFixture, 1);
-    setenv("NBT_6WB_JUNCTION_ROADS", "Roads", 1);
+    unsetenv("NBT_6WB_JUNCTION_ROADS");
+    setenv("NBT_6WB_JUNCTION_DRIVE_TEST", "1", 1);
     unsetenv("NBT_6WB_JUNCTION_LOG");
     if (exporter) setenv("NBT_6WB_JUNCTION_EXPORTER", exporter, 1);
     else unsetenv("NBT_6WB_JUNCTION_EXPORTER");
@@ -112,6 +115,7 @@ void checkJunctionBuffer(const char* exporter) {
     const size_t plain = primary.polygonsIn(0x1F, 0x20);
     assert(plain > 0);
     secondary.batch.calls.clear();
+    primary.refuseNext = refuse;
     display.offerJunction(&input);
     bool drew = false;
     for (unsigned attempt = 0; attempt < 150 && !drew; ++attempt) {
@@ -120,18 +124,23 @@ void checkJunctionBuffer(const char* exporter) {
         assert(display.keepUp(v, input.now + 0.1) == ClusterDisplay::kOk);
         drew = primary.sent(kSwitchVisibility, switchVisibility(0x1F, 0x20));
     }
-    assert(drew && primary.polygonsIn(0x20, 0x20) >= 5);
+    assert(drew);
+    if (refuse) assert(primary.polygonsIn(0x20, 0x20) == plain);
+    else assert(primary.polygonsIn(0x20, 0x20) >= 5);
     assert(secondary.batch.calls.empty());
 
     // On expiration the same maneuver redraws its standard arrow in the other buffer.
-    assert(display.keepUp(v, input.now + 4) == ClusterDisplay::kOk);
-    assert(primary.sent(kSwitchVisibility, switchVisibility(0x20, 0x1F)));
-    assert(primary.polygonsIn(0x1F, 0x1F) == plain);
+    if (!refuse) {
+        assert(display.keepUp(v, input.now + 4) == ClusterDisplay::kOk);
+        assert(primary.sent(kSwitchVisibility, switchVisibility(0x20, 0x1F)));
+        assert(primary.polygonsIn(0x1F, 0x1F) == plain);
+    }
     display.stopJunction();
     unsetenv("NBT_6WB_JUNCTION_KML");
     unsetenv("NBT_6WB_JUNCTION_ROADS");
     unsetenv("NBT_6WB_JUNCTION_LOG");
     unsetenv("NBT_6WB_JUNCTION_EXPORTER");
+    unsetenv("NBT_6WB_JUNCTION_DRIVE_TEST");
 }
 
 void checkHudProjection() {
@@ -537,6 +546,7 @@ int main(int argc, char** argv) {
     char executable[PATH_MAX];
     assert(realpath(argv[0], executable));
     checkJunctionBuffer(executable);
+    checkJunctionBuffer(executable, true);
     setenv("NBT_6WB_JUNCTION_LOG", "0", 1);
     assert(!wbjunction::Worker().trace());
     unsetenv("NBT_6WB_JUNCTION_LOG");

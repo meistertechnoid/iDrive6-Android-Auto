@@ -64,6 +64,7 @@ private:
     int arrow_, lanes_, bar_, shieldBuffer_;
     wbjunction::Worker junction_;
     uint64_t junctionRevision_;
+    bool junctionRejected_;
     NavView last_;
     std::string street_, distance_, unit_;
     signs::Shield shield_;

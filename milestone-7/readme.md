@@ -1809,10 +1809,40 @@ background roads in grey and a white arrow following the uniquely matching appro
 arrow for missing or stale data, ambiguous matches and unsupported maneuvers. Both windscreen HUD layouts use
 their existing graphics.
 
+##### 6WB road test
+
+Build `make nbt-aad` with the QNX 6.5 ARM toolchain and update the daemon in its normal installation directory.
+The test uses the capture command built into `nbt-aad`. Add these settings to the active `nbt-aad.env` and restart
+the daemon from the iDrive app before the drive.
+
+```ini
+NBT_CLUSTER=6wb
+NBT_KOMBI_NAV=1
+NBT_6WB_JUNCTION_DRIVE_TEST=1
+```
+
+While parked, open the BMW map in vehicle-follow mode if available, then start a route in Android Auto and drive.
+The test requests native KML for supported maneuvers within 450 m and tries to draw the result within 100 m.
+It uses the map views already open on the head unit. With independent-view calibration configured, the capture
+first attempts to center that view on the current GPS position. If the KML has multiple views, it checks each
+view against the latest GPS and Android Auto maneuver. With no explicit road layer, the road test looks for
+the BMW `#BmdRoadLineStyle` lines. When views disagree, no usable geometry arrives, or 6WB refuses the junction
+drawing, the driver switches to the normal maneuver output. An actual 6WB rejection disables further junction
+draws until the daemon restarts. The matcher uses car GPS, which the app reads when Use Phone GPS is off.
+Existing factory guidance priority still applies. `NBT_6WB_JUNCTION_EXPORTER` and `NBT_6WB_JUNCTION_KML` override
+the built-in capture when configured.
+
+The test writes `6wb-junction-drive.log` to the daemon data directory (`/var/opt/aa` on a hand install).
+`NBT_LOG_FILE` can select an existing custom log destination. The log records Android Auto packets, GPS fixes,
+exporter messages, KML layers and road geometry, match decisions, render submissions and reasons for fallback.
+The latest capture is kept in the data directory as `6wb-junction-last.kml`. Additional views have
+numbered suffixes. The HBTD lines record the source and retained path of each capture. Stop the test by removing
+`NBT_6WB_JUNCTION_DRIVE_TEST` from `nbt-aad.env` and restarting the daemon.
+
 | Environment variable | Purpose |
 | --- | --- |
 | `NBT_CLUSTER=6wb`, `NBT_KOMBI_NAV=1` | Select 6WB and enable the standard AA guidance output. |
-| `NBT_6WB_JUNCTION_LOG=0` | Disable the 6WB junction trace. By default it records raw AA navigation messages, GPS fixes, export requests and results, KML road vertices, route candidates and buffer updates. The daemon log includes precise positions and may include road names. |
+| `NBT_6WB_JUNCTION_LOG=0` | Disable the 6WB junction trace outside the road test. It includes precise positions and may include road names. The road test always enables the trace. |
 | `NBT_6WB_JUNCTION_KML=/path/to/native.kml` | Replay a local native KML capture. The capture needs to cover the GPS fixes and the upcoming turn. |
 | `NBT_6WB_JUNCTION_ROADS=...` | Exact name of the KML `Folder` or `Document` confirmed to contain connected road centerlines. `LineString` elements need shared vertices at actual junctions. |
 | `NBT_6WB_JUNCTION_EXPORTER=/absolute/path/to/nbt_junction_kml` | Optional live native export. It takes precedence over the snapshot and receives `LAT LON RADIUS_M OUTPUT_KML`, where coordinates are decimal WGS84 and the radius is in metres. |
@@ -1828,14 +1858,14 @@ with `NavigationBasic`, NDS maps and an active local HBTD service, check the ser
 The adapter connects to HBTD on `127.0.0.1:65200`, resolves `MapViewer_Debug_performDiagnosis` by name for the
 running `NavigationBasic`, passes `kml`, and waits for a new complete file under the native `mapDiag-*` directory.
 `NBT_6WB_HBTD_PORT` selects the local port, and `NBT_6WB_HBTD_DUMP_DIR` defaults to `/var/dumps`.
-If the firmware exports multiple views, use `NBT_6WB_HBTD_KML_BASENAME` to pick the file. `NBT_6WB_HBTD_PID`
+For a manual single-view capture, `NBT_6WB_HBTD_KML_BASENAME` selects a file when the firmware exports multiple views. `NBT_6WB_HBTD_PID`
 selects the PID when more than one `NavigationBasic` process is running. Write the output to a filesystem that
 supports hard links, such as the daemon data directory on the head unit.
 
 GPS-driven capture also needs the firmware's independent map view in `NBT_6WB_HBTD_VIEW`, its coordinate units
 per degree in `NBT_6WB_HBTD_UNITS_PER_DEGREE`, its scale in `NBT_6WB_HBTD_SCALE` and the radius covered by that
-scale in `NBT_6WB_HBTD_VIEW_RADIUS_M`. Determine these values and the actual road-layer name from a native
-capture before enabling live export. A guest shell probe on the local IDEmu found no `NavigationBasic`, no
+scale in `NBT_6WB_HBTD_VIEW_RADIUS_M`. Determine these values before enabling independent-view centering.
+A guest shell probe on the local IDEmu found no `NavigationBasic`, no
 `/dev/mv2trace` and a refused connection on `127.0.0.1:65200`. The other local emulator's root image also excludes
 BMW navigation. The available synthetic KML fixture uses the `Roads` layer.
 

@@ -81,6 +81,7 @@
 // **Use** means anything you do with the software requiring one of your licenses.
 
 #include "nbt_env.hpp"
+#include "cluster/6wb_capture.hpp"
 #include "audio/config.hpp"
 #include "car_config.hpp"
 #include "screen_video.h"
@@ -2613,10 +2614,15 @@ static bool pfAutoInstall() {
 int main(int argc, char* argv[]) {
     // Hand install or NBTApps package (nbt_paths.hpp): from where we were started, before anything reads a setting.
     nbt::initPaths(argc > 0 ? argv[0] : NULL);
+    if (argc > 1 && !strcmp(argv[1], nbt::kombinav::wbjunction::kCaptureCommand))
+        return nbt::kombinav::wbjunction::nativeCaptureMain(argc - 1, argv + 1);
+    char clusterFlag[24];
+    const bool driveTest = argc <= 1 && nbt::junctionDriveTest() &&
+                           !strcmp(nbt::clusterProfile(clusterFlag, sizeof(clusterFlag)), "6wb");
     // "Disable logging (performance test)": set before the log redirection below, so the printf traces too cost
     // only a write to /dev/null. Only without arguments: the one-shot commands below keep their output.
     if (argc <= 1) {
-        g_noLog = nbt::noLogWanted(getenv("NBT_NO_LOG"), nbt::flagSet(nbt::kNoLogFlagName));
+        g_noLog = !driveTest && nbt::noLogWanted(getenv("NBT_NO_LOG"), nbt::flagSet(nbt::kNoLogFlagName));
         if (g_noLog) stdoutToNull();
     }
     // pf_aa built in (src/pf_aa_embed.cpp): nbt-aad --pf-install | --pf-check | --pf-uninstall [--pf/--env/--backup f].
@@ -2667,7 +2673,20 @@ int main(int argc, char* argv[]) {
     // NBT_LOG_FILE=/mnt/umass01200t7/nbt-aad-live.log: log straight to that file (fsync'd every 2 s by the main
     // loop). Otherwise the "Save logs to USB" checkbox decides (serviceUsbLog).
     const char* log_file = getenv("NBT_LOG_FILE");
-    if (log_file && *log_file) g_logForced = (freopen(log_file, "a", stdout) != NULL);
+    char driveLogPath[192];
+    if (driveTest && !(log_file && *log_file)) {
+        nbt::makeDataDir();
+        nbt::usblog::logPath(driveLogPath, sizeof(driveLogPath), nbt::dataDir(), "6wb-junction-drive.log");
+        log_file = driveLogPath;
+    }
+    if (log_file && *log_file) {
+        g_logForced = (freopen(log_file, "a", stdout) != NULL);
+        if (g_logForced && driveTest) dup2(fileno(stdout), STDERR_FILENO);
+        if (!g_logForced && driveTest) {
+            fprintf(stderr, "[6WBJ][DRIVE] cannot open persistent log %s: %s\n", log_file, strerror(errno));
+            stdoutToRamOrNull();
+        }
+    }
     else serviceUsbLog(true);
     if (!logPersistent() && stdoutIsNull()) stdoutToRamOrNull();   // started by the iDrive app with no USB log
     nbt::installProcessGuards();   // first: line-buffered log, SIGPIPE ignored, fatal-signal report (setvbuf must precede any output)
