@@ -445,7 +445,7 @@ KombiNav::KombiNav()
       watch_pid_(-1), watch_fd_(-1),
       watch_thread_(false), watch_spawned_(-1e9), watch_failed_logged_(false), watch_fp_(NULL),
       watch_method_(-1), watch_method_logged_(-1), graph_(NULL), client_(NULL), terminal_(NULL), wbProjection_(NULL), shadow_(false),
-      stopHint_(""), stale_shown_(false), display_(NULL), core_(NULL) {
+      stopHint_(""), stale_shown_(false), wbDisplay_(NULL), display_(NULL), core_(NULL) {
     pthread_mutex_init(&mu_, NULL);
     pthread_mutex_init(&watch_mu_, NULL);
 }
@@ -631,7 +631,7 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
                 if (wbProjection_->attach(*most, !shadow_) && wbProjection_->start()) projection = wbProjection_;
                 else printf("[KombiNav] 6WB HUD 82/02 unavailable, using cluster only\n");
             }
-            display_ = new Display6wb(*terminal_, shadow_, NULL, wbMode, projection);
+            display_ = wbDisplay_ = new Display6wb(*terminal_, shadow_, NULL, wbMode, projection);
         }
         else display_ = new Hud6waDisplay(*terminal_, p, shadow_);
         target_ = "HUDTerminal 82/00 on MOST";
@@ -877,6 +877,7 @@ void* KombiNav::workerStub(void* self) {
 }
 
 void KombiNav::worker() {
+    if (wbDisplay_) cameras_.start();
     // An arrow left up by a killed daemon (SIGKILL after Force Stop, power loss of the HU only): clear it once. The
     // J29's cancel goes now; another cluster's waits until its transport is ready (tick).
     if (access(kShownFile, F_OK) == 0 && !client_ && shadow_)
@@ -896,6 +897,7 @@ void KombiNav::worker() {
         tick(monoS());
         for (double t = 0; t < kTickS && !quitting(this); t += 0.05) usleep(50000);
     }
+    if (wbDisplay_) cameras_.stop();
     if (client_) client_->setTimeoutMs(1500);   // Force Stop sends SIGKILL 10 s after 'quit': keep the exit clear short
     if (core_->shown() || core_->sentAny()) core_->clear("nbt-aad exiting");
     markShown(false);
@@ -946,7 +948,12 @@ void KombiNav::tick(double now) {
         }
     }
     markShown(core_->shown() || core_->sentAny());
-    if (!enabled_ && !media_enabled_ && !clock_enabled_) return;
+    const cameras::Alert camera = wbDisplay_ ? cameras_.current(now) : cameras::Alert();
+    const bool wasCamera = wbDisplay_ && wbDisplay_->showingCamera();
+    if (!enabled_ && !media_enabled_ && !clock_enabled_ && !camera.active() && !wasCamera) {
+        if (wbDisplay_ && (watch_thread_ || watch_pid_ > 0)) stopWatch();
+        return;
+    }
     if (yield_enabled_) startWatch(now);
 
     NavMessages m;
@@ -1010,7 +1017,20 @@ void KombiNav::tick(double now) {
         if (now - last_msg > settings_.nav_stale_s) why = "navigation status frozen";
         else pv = &v;
     }
+    if (wbDisplay_) {
+        wbDisplay_->setCamera(camera);
+        if (wasCamera && !wbDisplay_->cameraActive() && (!pv || !core_->shown()))
+            core_->clear("camera warning ended");
+    }
     core_->step(pv, now, why, m.guidanceEnded());
+    if (wbDisplay_ && wbDisplay_->cameraActive() && (!core_->shown() || !pv)) {
+        const ClusterDisplay::Result r = wbDisplay_->showCameraOnly(now);
+        if (r != ClusterDisplay::kOk) {
+            printf("[Camera] cannot draw warning result=%d, retry in 1s\n", (int)r);
+            if (r == ClusterDisplay::kRejected) terminal_->reset();
+            backoff_until_ = now + 1;
+        }
+    }
     core_->idle(playing, now);
     if (core_->takeFallback() && !fallback_noted_) {
         fallback_noted_ = true;

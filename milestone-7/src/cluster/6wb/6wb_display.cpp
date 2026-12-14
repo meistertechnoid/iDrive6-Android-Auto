@@ -10,6 +10,8 @@
 #include "cluster/6wb/6wb_street.hpp"
 #include "cluster/hud6wa_display.hpp"
 #include "cluster/6wb/6wb_then.hpp"
+#include "cluster/6wb/6wb_camera_picture.hpp"
+#include "cluster/6wb/6wb_camera_sign.hpp"
 #include <algorithm>
 #include <stdarg.h>
 #include <stdio.h>
@@ -144,6 +146,7 @@ void Display6wb::resetSurface() {
     projected_ = false;
     thenStep_ = FollowingManeuver();
     thenHandle_ = 0;
+    cameraType_ = signLimit_ = 0;
     measuredW_ = measuredH_ = 0;
     epoch_ = port_.epoch();
     arrow_ = ArrowB;
@@ -212,8 +215,21 @@ void Display6wb::renderProjection(const NavView& v, double now, const NavView* p
     }
 }
 
-Display6wb::Result Display6wb::render(const NavView& v, double now, const NavView* pendingStep) {
-    renderProjection(v, now, pendingStep);
+void Display6wb::setCamera(const cameras::Alert& alert) {
+    int w = 0, h = 0;
+    // Never paint a warning on the shared HUD surface. / Не рисуем камеру в режиме проекции.
+    const bool cluster = !separate_ && (hudMode_ != k6wbHudF30 ||
+        (port_.measuredSize(w,h) && w == 221 && h == 158));
+    camera_ = cluster ? alert : cameras::Alert();
+}
+
+Display6wb::Result Display6wb::showCameraOnly(double now) {
+    if (!cameraActive() || factoryActive()) return kOk;
+    return render(NavView(), now, NULL, true);
+}
+
+Display6wb::Result Display6wb::render(const NavView& v, double now, const NavView* pendingStep, bool cameraOnly) {
+    if (!cameraOnly) renderProjection(v, now, pendingStep);
     if (!shadow_) {
         if (port_.status() == kFailed) return kRejected;
         if (port_.status() == kOffline) return kLink;
@@ -224,9 +240,11 @@ Display6wb::Result Display6wb::render(const NavView& v, double now, const NavVie
     int w = 0, h = 0;
     if (hudMode_ != k6wbHudOff) port_.measuredSize(w, h);
     const bool projected = separate_ || (hudMode_ == k6wbHudF30 && w == 126 && h == 77);
+    if (cameraOnly && projected) return kOk;
+    const bool warning = cameraActive() && !projected;
     const Rect box = projected ? wb::hudBox(w, h, separate_) : kArrowBox;
     const bool geometryChanged = projected != projected_ || (projected && (w != measuredW_ || h != measuredH_));
-    const bool fresh = !sent_ || geometryChanged;
+    const bool fresh = !sent_ || geometryChanged || warning != showingCamera();
     if (geometryChanged) {
         streetWindow_.reset();
         hudStreetWindow_.reset();
@@ -262,7 +280,7 @@ Display6wb::Result Display6wb::render(const NavView& v, double now, const NavVie
     const bool writeStreet = fresh || street != street_;
     const char* batchLabel = roadChanged
         ? (streetText.empty() ? "6wb street clear" : "6wb street set") : "6wb guidance";
-    Batch batch(batchLabel);
+    Batch batch(warning ? "6wb camera" : batchLabel);
     if (fresh) {
         batch.add(kSetVisibility, setVisibility(Frame, true));
         batch.add(kSetVisibility, setVisibility(Distance, true));
@@ -292,11 +310,18 @@ Display6wb::Result Display6wb::render(const NavView& v, double now, const NavVie
     if (distance.size() > kDistanceChars || distance.find_first_not_of("0123456789.") != std::string::npos)
         distance.clear();
     if (!distance.empty() && kombiUnit(aa) >= 0) unit = kombiUnitName(kombiUnit(aa));
+    if (warning) {
+        char text[12];
+        snprintf(text, sizeof(text), "%d", camera_.metres);
+        distance = text;
+        unit = "m";
+    }
     if (fresh || distance != distance_) batch.add(kTextareaSetText, setText(Distance, distance.c_str()));
     if (fresh || unit != unit_) batch.add(kTextareaSetText, setText(Unit, unit.c_str()));
     double metres = 0;
     const bool hasMetres = distanceMetres(v, metres) && metres >= 0;
-    const int bar = settings_.hud_bar && hasMetres && metres <= kRangeM
+    const int bar = warning ? (camera_.metres*255 + camera_.range/2)/camera_.range :
+        settings_.hud_bar && hasMetres && metres <= kRangeM
         ? (int)(metres * 255 / kRangeM + 0.5) : -1;
     if (!projected) {
         if (bar >= 0 && (fresh || bar != bar_)) batch.add(kPotentiometerSetValue, setBarValue(Bar, (uint8_t)bar));
@@ -308,7 +333,10 @@ Display6wb::Result Display6wb::render(const NavView& v, double now, const NavVie
     const bool hasSeconds = v.has_step_s && v.step_s >= 0;
     const bool close = (hasMetres && metres <= kJunctionM) || (hasSeconds && v.step_s <= kJunctionS);
     const bool far = farView() && !close && (hasMetres || hasSeconds || fresh || far_);
-    if (fresh || far != far_ || v.aa_type != last_.aa_type ||
+    if (warning) {
+        if (fresh || cameraType_ != camera_.type)
+            drawLayer(batch, arrow, ArrowA, ArrowB, wb::cameraPicture(camera_.type), fresh);
+    } else if (fresh || far != far_ || v.aa_type != last_.aa_type ||
         v.has_exit_angle != last_.has_exit_angle || v.exit_angle != last_.exit_angle ||
         v.has_exit_number != last_.has_exit_number || v.exit_number != last_.exit_number) {
         const ShapeSpec spec = shapeFor(v.aa_type, v.has_exit_angle, v.exit_angle);
@@ -347,7 +375,11 @@ Display6wb::Result Display6wb::render(const NavView& v, double now, const NavVie
             quotedRoad(shield.label).c_str(), (unsigned)streetWidth, (unsigned)streetLimit,
             (unsigned)padding, (int)scrollStreet_);
     }
-    if (!projected && result != kRefused && result != kNotReady) updateFollowing(v.following);
+    if (!projected && result != kRefused && result != kNotReady)
+        updateFollowing(warning ? FollowingManeuver() : v.following, warning ? camera_.limit : 0);
+    if (warning && !batch.calls.empty())
+        log("6WB camera idx=%u type=%d distance=%s limit=%d bar=%d handle=0x%02X result=%s",
+            camera_.id, camera_.type, distance.c_str(), camera_.limit, bar, arrow, submitResultName(result));
     if (batch.calls.empty()) {
         last_.road = v.road;
         shield_ = shield;
@@ -357,6 +389,7 @@ Display6wb::Result Display6wb::render(const NavView& v, double now, const NavVie
     }
     if (result == kRefused) return kInternal;
     if (result == kNotReady) return factoryActive() ? kOk : kLink;
+    cameraType_ = warning ? camera_.type : 0;
     sent_ = true;
     projected_ = projected;
     measuredW_ = w;
@@ -375,15 +408,15 @@ Display6wb::Result Display6wb::render(const NavView& v, double now, const NavVie
     return kOk;
 }
 
-void Display6wb::updateFollowing(const FollowingManeuver& step) {
-    if (shadow_ || separate_ || port_.waiting(kSlotThen) || step == thenStep_) return;
-    const bool show = step.type != 0;
+void Display6wb::updateFollowing(const FollowingManeuver& step, int limit) {
+    if (shadow_ || separate_ || port_.waiting(kSlotThen) || (step == thenStep_ && limit == signLimit_)) return;
+    const bool show = limit > 0 || step.type != 0;
 
     const int target = thenHandle_ == wb::ThenA ? wb::ThenB : wb::ThenA;
     const int other = target == wb::ThenA ? wb::ThenB : wb::ThenA;
-    Batch batch("6wb next maneuver", true, kSlotThen);
+    Batch batch(limit || signLimit_ ? "6wb camera sign" : "6wb next maneuver", true, kSlotThen);
     if (show) {
-        const Picture picture = wb::thenPicture(step);
+        const Picture picture = limit ? wb::cameraSignPicture(limit) : wb::thenPicture(step);
         batch.add(kSetVisibility, setVisibility(target, false), false, true);
         batch.add(kRemoveAllItems, removeAllItems(target), true, true);
         int color = -1;
@@ -407,9 +440,10 @@ void Display6wb::updateFollowing(const FollowingManeuver& step) {
     // Keep the last handle so a route clear can replace a queued hide.
     // Запоминаем буфер на случай, если очистка маршрута заменит отложенное скрытие.
     if (show) thenHandle_ = target;
+    signLimit_ = limit;
     thenStep_ = step;
-    log("6WB next maneuver type=%d handle=0x%02X visible=%d result=%s",
-        step.type, thenHandle_, (int)show, submitResultName(result));
+    log("6WB %s type=%d limit=%d handle=0x%02X visible=%d result=%s",
+        batch.label.c_str(), step.type, limit, thenHandle_, (int)show, submitResultName(result));
 }
 
 bool Display6wb::clear(std::string* detail) {

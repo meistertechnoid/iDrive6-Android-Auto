@@ -31,6 +31,7 @@
 #include <sys/types.h>
 
 #include "cluster/display.hpp"
+#include "cameras/camera_tracker.hpp"
 #include "cluster/hud6wa_display.hpp"
 #include "cluster/hud_terminal.hpp"
 #include "cluster/j29_display.hpp"
@@ -182,6 +183,7 @@ public:
     // What the phone is playing, as one line ("" = nothing playing), from the media status callback (session thread).
     // Shown as the cluster's idle text when "now playing in the cluster" is on and the driver has one (the 6WA).
     void setNowPlaying(const std::string& line);
+    void postCameraFix(int32_t lat, int32_t lon, int bearing) { cameras_.post(lat,lon,bearing); }
     void postNightMode(bool night); // car state from main; copied under the existing worker mutex
     // From onSessionEnded (session thread).
     void onSessionEnded();
@@ -290,6 +292,8 @@ private:
     std::string target_;             // for the log: what the driver talks to
     const char* stopHint_;           // for the log: why a driver may stop for the session
     bool stale_shown_;               // a picture a killed daemon left: cleared once the transport is ready
+    cameras::Service cameras_;
+    class Display6wb* wbDisplay_;
     ClusterDisplay* display_;
     Core* core_;
     static KombiClient::Result linkSend(void* self, const std::vector<Frame>& frames, std::string* detail);

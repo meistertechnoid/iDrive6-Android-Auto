@@ -577,6 +577,11 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
     size_t i = 0;
     while (i < inFlight_.size() && !(inFlight_[i].fkt == m.fkt && (!byHandle || inFlight_[i].handle == h))) ++i;
     bool matched = i < inFlight_.size();
+    if (matched && current_.label.compare(0,10,"6wb camera") == 0 &&
+        (error || m.fkt == kSetVisibility || m.fkt == kSwitchVisibility ||
+         m.fkt == kTextareaSetText || m.fkt == kPotentiometerSetValue))
+        printf("[HudTerm] %s handle=0x%02X fkt=%03X reply=%s\n", current_.label.c_str(),
+               inFlight_[i].handle, m.fkt, most::opName(m.op));
     if (cfg_.traceProjection && matched && inFlight_[i].handle == 0x1A &&
         (m.fkt == kTextareaSetText || m.fkt == kSetVisibility) &&
         (current_.label.compare(0, 11, "6wb street ") == 0 || current_.label == "6wb clear"))

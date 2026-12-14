@@ -2275,6 +2275,10 @@ static volatile uint32_t g_keyToPhoneMs = 0;   // monoMs() of the last MENU / CO
 static bool menuOpensIdrive() { return nbt::flagSet(kMenuIdriveFlag); }
 
 // The car's GPS fix (DSI callback thread, about 1 Hz) -> AA LOCATION sensor. Kept between sessions, age-checked at sending.
+static void on6wbCameraLocation(const nbt::LocationFix& fix, void*) {
+    g_kombiNav.postCameraFix(fix.lat_e7, fix.lon_e7, fix.has_bearing ? int(fix.bearing_e6/1000000) : -1);
+}
+
 static void onCarLocation(const nbt::LocationFix& fix, void* user) {
     static_cast<nbt::AASession*>(user)->postCarLocation(fix);
 }
@@ -2999,14 +3003,13 @@ int main(int argc, char* argv[]) {
         printf("[Main] car clock route failed: the cluster clock uses the system time (UTC).\n");
     if (!g_most.requireConsumer("volume", g_carVolume.attach(g_most, &onCarVolume, NULL)))
         printf("[Main] car volume input failed to start.\n");
-    if (nbt::phoneGpsEnabled()) {
-        const char* pg = getenv("NBT_PHONE_GPS");
-        printf("[Main] Use Phone GPS on (%s): the car's GPS and heading are not read; the phone uses its own GPS, "
-               "compass and motion sensors.\n", pg && *pg ? "NBT_PHONE_GPS" : "Settings checkbox");
-    } else if (!nbt::carGpsEnabled())
-        printf("[Main] car GPS -> Android Auto off (NBT_CAR_GPS=0).\n");
-    else if (!g_most.requireConsumer("GPS", g_gps.attach(g_most, nbt::car::readGpsAccuracyOverrideE3(), &onCarLocation, &onCarSatellites, &onCarCompass,
-                           &g_session)))
+    const bool sendGps = !nbt::phoneGpsEnabled() && nbt::carGpsEnabled();
+    const bool cameraGps = !strcmp(g_kombiNav.clusterName(), "6wb");
+    if (!sendGps) printf("[Main] car GPS -> Android Auto off; camera GPS=%d\n", (int)cameraGps);
+    if ((sendGps || cameraGps) && !g_most.requireConsumer("GPS", g_gps.attach(g_most,
+            nbt::car::readGpsAccuracyOverrideE3(), sendGps ? &onCarLocation : NULL,
+            sendGps ? &onCarSatellites : NULL, sendGps ? &onCarCompass : NULL,
+            &g_session, cameraGps ? &on6wbCameraLocation : NULL)))
         printf("[Main] car GPS failed to start.\n");
     nbt::car::CarVehicleCallbacks vehicle;
     vehicle.user = &g_session;

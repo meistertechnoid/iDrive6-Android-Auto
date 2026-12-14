@@ -2,6 +2,7 @@
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #pragma once
 #include "cluster/display.hpp"
+#include "cameras/camera_types.hpp"
 #include "cluster/6wb/6wb_settings.hpp"
 #include "cluster/hud_terminal.hpp"
 #include "cluster/road_shield.hpp"
@@ -31,14 +32,20 @@ public:
     bool factoryActive() { return port_.status() == hudterm::kNavActive; }
     bool ready() { return port_.status() == hudterm::kReady; }
     bool sentAny() const { return sent_; }
+    void setCamera(const cameras::Alert& alert);
+    bool showingCamera() const { return cameraType_ != 0; }
+    bool cameraActive() const { return camera_.active(); }
+    Result showCameraOnly(double now);
 
 private:
+    cameras::Alert camera_;
+    int cameraType_, signLimit_;
     FollowingManeuver thenStep_;
     int thenHandle_;
-    void updateFollowing(const FollowingManeuver& step);
+    void updateFollowing(const FollowingManeuver& step, int limit);
     void resetSurface();
     void renderProjection(const NavView& v, double now, const NavView* pendingStep);
-    Result render(const NavView& v, double now, const NavView* pendingStep = NULL);
+    Result render(const NavView& v, double now, const NavView* pendingStep = NULL, bool cameraOnly = false);
     void log(const char* fmt, ...) const;
     hudterm::Port& port_;
     const bool shadow_;
