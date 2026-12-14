@@ -49,6 +49,11 @@
       <raAction id="415"/>
       <raAction id="482"/>
       <raAction id="508"/>
+      <hmiAction id="1700" target="56"/>
+      <raAction id="1703"/>
+      <raAction id="1704"/>
+      <raAction id="1705"/>
+      <raAction id="1706"/>
       <hmiAction id="1630" target="55"/>
       <raAction id="1633"/>
       <raAction id="1634"/>
@@ -126,6 +131,15 @@
       <textIdModel id="484" textId="409"><synonyms/></textIdModel>
       <raBoolModel id="509"/>
       <textIdModel id="510" textId="410"><synonyms/></textIdModel>
+      <textIdModel id="1702" textId="100030"><synonyms/></textIdModel>
+      <raBoolModel id="1707"/>
+      <raBoolModel id="1708"/>
+      <raBoolModel id="1709"/>
+      <raBoolModel id="1710"/>
+      <textIdModel id="1711" textId="100031"><synonyms/></textIdModel>
+      <textIdModel id="1712" textId="100032"><synonyms/></textIdModel>
+      <textIdModel id="1713" textId="100033"><synonyms/></textIdModel>
+      <textIdModel id="1714" textId="100034"><synonyms/></textIdModel>
       <textIdModel id="1632" textId="411"><synonyms/></textIdModel>
       <raBoolModel id="1637"/>
       <raBoolModel id="1638"/>
@@ -543,8 +557,11 @@
         <components>
           <checkbox action="29" id="72" model="46" text="Show navigation in HUD/gauge cluster" textModel="47"/>
           <button action="1610" id="1611" model="1612" text="Show directions"/>
+          <button action="1700" id="1701" model="1702" text="Speed camera warnings">
+            <properties><property id="3" value="false"/></properties>
+          </button>
           <checkbox action="426" id="260" model="251" text="Extended character set in HUD" textModel="407"/>
-          <!-- Four pages of their own: Show directions (27), Cluster map profile (19), HUD profiles (54),
+          <!-- Subpages: Speed camera warnings (56), Show directions (27), Cluster map profile (19), HUD profiles (54),
                Cluster panel (20). -->
           <button action="1490" id="1491" model="1493" text="Cluster map profile"/>
           <button action="414" id="407" model="400" text="HUD profiles"/>
@@ -566,6 +583,14 @@
         </components>
       </hmiState>
       <!-- Appended after every existing state (plugin state ids are 50000 + XML order). -->
+      <hmiState id="56" parentId="25" text="Speed camera warnings" textModel="1702">
+        <components>
+          <checkbox action="1703" id="1715" model="1707" text="Enable speed camera warnings" textModel="1711"/>
+          <radiobutton action="1704" id="1716" model="1708" text="1000 m" textModel="1712"/>
+          <radiobutton action="1705" id="1717" model="1709" text="500 m" textModel="1713"/>
+          <radiobutton action="1706" id="1718" model="1710" text="300 m" textModel="1714"/>
+        </components>
+      </hmiState>
       <hmiState id="27" parentId="25" text="Show directions" textModel="1612">
         <properties>
           <property id="24" value="3"/>

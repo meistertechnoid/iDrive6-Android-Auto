@@ -32,6 +32,8 @@ TEXTS = {1: "Android Auto", 2: "Android Auto: Connecting...",   # 2 = entry text
          100011: "Media card style", 100012: "Media card instead of map (needs Cluster map profile)", 100013: "Minimal", 100014: "Square art",   # media card style page (state 21)
          100015: "Connection", 100016: "Audio", 100017: "Screen & controls", 100018: "Cluster & HUD",
          100019: "Diagnostics",   # 100015-100019 = the five Settings submenu rows / page titles (rhmiapp-107)
+         100030: "Speed camera warnings", 100031: "Enable speed camera warnings",
+         100032: "1000 m", 100033: "500 m", 100034: "300 m",
          100020: "Show directions", 100021: "Like iDrive navigation (default)", 100022: "Shortly before the turn",
          100023: "In the last mile", 100024: "At any distance",   # Show directions page (state 27): row/title + choices
          53: "Disable Entertainment audio source",   # 53 = native audio: ticked = browser source instead of Entertainment (default off)

@@ -57,6 +57,17 @@ for choice, profile in zip(choices, ['MapOff', 'MapAutomatic', 'MapJ29', 'MapG30
     assert main.find(f"models/raBoolModel[@id='{choice.get('model')}']") is not None
     assert f"updateModel({choice.get('model')}, selected == aa_cluster::{profile})" in source
 
+camera_button = next(c for c in main.iter('button') if c.get('text') == 'Speed camera warnings')
+assert camera_button.find("properties/property[@id='3']").get('value') == 'false'
+camera_page = main.find("hmiStates/hmiState[@id='56']")
+assert camera_page.get('parentId') == '25'
+assert handlers[camera_page.find('components/checkbox').get('action')] == 'onCameraToggle'
+assert [c.get('text') for c in camera_page.iter('radiobutton')] == ['1000 m', '500 m', '300 m']
+for i, radio in enumerate(camera_page.iter('radiobutton')):
+    assert handlers[radio.get('action')] == f'onCameraRange<{i}>'
+for item in camera_page.find('components'):
+    assert english[text_models[item.get('textModel')]] == item.get('text')
+
 profiles = next(s for s in main.find('hmiStates') if s.get('id') == '54')
 street_scroll = next(c for c in profiles.iter('checkbox') if c.get('text') == 'Scroll long street names')
 assert street_scroll.find("properties/property[@id='3']").get('value') == 'false'

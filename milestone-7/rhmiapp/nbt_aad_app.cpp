@@ -80,6 +80,7 @@
 #include "settings_watch.hpp"   // restart after a Settings change (rhmiapp-68)
 #include "idrive_reboot.hpp"    // "Restart iDrive" row: confirmation + guard logic (host-tested)
 #include "../src/cluster/6wb/6wb_settings.hpp"
+#include "../src/cameras/camera_settings.hpp"
 #include "../src/favourite_colour.hpp"
 #include "../src/status_hint.hpp"
 #include <vector>
@@ -2309,7 +2310,7 @@ int clusterChoice() {
     return -1;
 }
 
-bool show6wbStreetScrollFor(int choice) {
+bool is6wbProfile(int choice) {
     char profile[24];
     if (envFileText("NBT_CLUSTER", profile, sizeof(profile)) && profile[0])
         return strcmp(profile, kClusterValues[k6wbChoice]) == 0;
@@ -2318,13 +2319,13 @@ bool show6wbStreetScrollFor(int choice) {
 
 void show6wbStreetScroll(bmw::PluginApp* app, int choice) {
     app->updateModel(k6wbStreetScrollModel, nbt::streetScroll6wbEnabled());
-    bmw::Parcel visible(show6wbStreetScrollFor(choice));
+    bmw::Parcel visible(is6wbProfile(choice));
     app->setProperty(k6wbStreetScrollCheckbox, kPropVisible, visible);
 }
 
 bool on6wbStreetScrollToggle(void*, const bmw::Parcel&) {
     const int choice = clusterChoice();
-    if (show6wbStreetScrollFor(choice))
+    if (is6wbProfile(choice))
         flipFlag(nbt::k6wbStreetScrollOffFlag, "6WB street scrolling", false);
     if (g_app) show6wbStreetScroll(g_app, choice);
     return true;
@@ -2333,14 +2334,14 @@ bool on6wbStreetScrollToggle(void*, const bmw::Parcel&) {
 void show6wbHudMode(bmw::PluginApp* app, int choice) {
     const nbt::Hud6wbMode selected = nbt::hud6wbPreference();
     for (int i = 0; i <= nbt::k6wbHudOff; ++i) app->updateModel(k6wbHudModels[i], i == selected);
-    bmw::Parcel visible(show6wbStreetScrollFor(choice));
+    bmw::Parcel visible(is6wbProfile(choice));
     app->setProperty(k6wbHudButton, kPropVisible, visible);
 }
 
 template<int Mode>
 bool on6wbHudPick(void*, const bmw::Parcel&) {
     const int choice = clusterChoice();
-    if (!show6wbStreetScrollFor(choice)) return true;
+    if (!is6wbProfile(choice)) return true;
     nbt::makeDataDir();
     const nbt::FilePath path = nbt::dataFile(nbt::k6wbHudFlag);
     FILE* file = fopen(path.c_str(), "w");
@@ -2359,11 +2360,56 @@ bool on6wbHudFocus(void*, const bmw::Parcel& p) {
     return true;
 }
 
+void showCameraSettings(bmw::PluginApp* app) {
+    using namespace nbt::cameras;
+    app->updateModel(1707, nbt::flagSet(enabledFlag));
+    const int metres = warningDistance();
+    for (int i=0; i<3; ++i) app->updateModel(1708+i, ranges[i] == metres);
+}
+
+void showCameraButton(bmw::PluginApp* app, int choice) {
+    bmw::Parcel visible(is6wbProfile(choice));
+    app->setProperty(1701, kPropVisible, visible);
+}
+
+bool onCameraFocus(void*, const bmw::Parcel& p) {
+    bool focused = false;
+    p.readBool(focused);
+    if (focused && g_app) showCameraSettings(g_app);
+    return true;
+}
+
+bool onCameraToggle(void*, const bmw::Parcel&) {
+    if (is6wbProfile(clusterChoice()))
+        flipFlag(nbt::cameras::enabledFlag, "Speed camera warnings", true);
+    if (g_app) showCameraSettings(g_app);
+    return true;
+}
+
+template<int Index>
+bool onCameraRange(void*, const bmw::Parcel&) {
+    if (!is6wbProfile(clusterChoice())) return true;
+    using namespace nbt::cameras;
+    nbt::makeDataDir();
+    const nbt::FilePath path = nbt::dataFile(distanceFile);
+    const nbt::FilePath temp = nbt::dataFile("6wb-speed-camera-distance.tmp");
+    FILE* file = fopen(temp.c_str(), "w");
+    bool ok = false;
+    if (file) {
+        const int written = fprintf(file, "%d\n", ranges[Index]);
+        ok = fclose(file) == 0 && written > 0 && rename(temp.c_str(),path.c_str()) == 0;
+    }
+    if (!ok) alog("Camera distance write failed: %s errno=%d",path.c_str(),errno);
+    if (g_app) showCameraSettings(g_app);
+    return true;
+}
+
 void showClusterType(bmw::PluginApp* app) {
     const int sel = clusterChoice();
     for (int i = 0; i < kClusterCount; ++i) app->updateModel(kClusterModels[i], i == sel);
     show6wbStreetScroll(app, sel);
     show6wbHudMode(app, sel);
+    showCameraButton(app, sel);
     alog("settings: HUD profile %s", sel < 0 ? "(unset: NBT_CLUSTER or j29)" : kClusterValues[sel]);
 }
 
@@ -3800,6 +3846,7 @@ void refreshSettingsPage(unsigned state, bmw::PluginApp* app) {
     case kSettingsClusterState:   // Cluster & HUD
         showKombiNav(app);
         showNavApproach(app);
+        showCameraButton(app, clusterChoice());
         showHudCyrillic(app);
         break;
     case kSettingsDiagState:      // Diagnostics
@@ -3912,6 +3959,16 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, 415, &onCluster6waF15);
     addAction(self, 482, &onCluster6waF30);
     addAction(self, kAct6wbStreetScroll, &on6wbStreetScrollToggle);
+    addAction(self, 1703, &onCameraToggle);
+    addAction(self, 1704, &onCameraRange<0>);
+    addAction(self, 1705, &onCameraRange<1>);
+    addAction(self, 1706, &onCameraRange<2>);
+    {
+        bmw::ActionDelegate cameras;
+        cameras.object = self;
+        cameras.stub = &onCameraFocus;
+        self->addHandler(56, kHandlerFocus, cameras);
+    }
     addAction(self, 1633, &on6wbHudPick<0>);
     addAction(self, 1634, &on6wbHudPick<1>);
     addAction(self, 1635, &on6wbHudPick<2>);
