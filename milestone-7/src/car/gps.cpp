@@ -11,15 +11,16 @@ namespace nbt {
 namespace car {
 
 CarGps::CarGps()
-    : haveStatus_(false), statusMs_(0), usableLogged_(-1), accuracyOverrideE3_(0), cb_(NULL), satCb_(NULL), compassCb_(NULL),
+    : haveStatus_(false), statusMs_(0), usableLogged_(-1), accuracyOverrideE3_(0), cb_(NULL), cameraCb_(NULL), cameraFallbackLogged_(false), satCb_(NULL), compassCb_(NULL),
       user_(NULL) {
     memset(&status_, 0, sizeof(status_));
 }
 
 bool CarGps::attach(most::Client& client, uint32_t accuracyOverrideE3, LocationCb cb, SatellitesCb satCb, CompassCb compassCb,
-                    void* user) {
+                    void* user, LocationCb cameraCb) {
     accuracyOverrideE3_ = accuracyOverrideE3;
     cb_ = cb;
+    cameraCb_ = cameraCb;
     satCb_ = satCb;
     compassCb_ = compassCb;
     user_ = user;
@@ -27,6 +28,7 @@ bool CarGps::attach(most::Client& client, uint32_t accuracyOverrideE3, LocationC
         !client.addRoute(kCarStatusFBlock, kCarStatusInst, kCarStatusFkt, most::kOpStatus, &CarGps::statusTramp, this) ||
         !client.addRoute(kCarStatusFBlock, kCarStatusInst, kCarHeadingFkt, most::kOpStatus, &CarGps::headingTramp, this)) {
         printf("[GPS] no room on the MOST client: car GPS disabled\n");
+        cameraCb_ = NULL;
         cb_ = NULL;     // some of the routes may have fitted
         satCb_ = NULL;
         compassCb_ = NULL;
@@ -124,7 +126,16 @@ void CarGps::onFix(const most::View& m) {
             printf("[GPS] position held back: receiver=%u, status %u ms old\n", status_.receiver, (unsigned)(m.rxMs - statusMs_));
         usableLogged_ = usable ? 1 : 0;
     }
-    if (usable && cb_) cb_(toLocationFix(f, fixAccuracyE3(f, accuracyOverrideE3_), m.rxMs), user_);
+    const bool fallback = cameraCb_ && !usable && positionUsableForCamera(f);
+    if (fallback && !cameraFallbackLogged_) {
+        cameraFallbackLogged_ = true;
+        printf("[GPS] 6WB camera raw fix fallback active\n");
+    }
+    if ((usable && (cb_ || cameraCb_)) || fallback) {
+        const LocationFix fix = toLocationFix(f, fixAccuracyE3(f, accuracyOverrideE3_), m.rxMs);
+        if (usable && cb_) cb_(fix, user_);
+        if (cameraCb_) cameraCb_(fix, user_);
+    }
 }
 
 } // namespace car

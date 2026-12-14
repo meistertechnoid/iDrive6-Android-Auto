@@ -843,6 +843,18 @@ static void testLateRegistration() {
 }
 
 int main() {
+    nbt::car::CarFix cameraFix = {};
+    assert(!nbt::car::positionUsableForCamera(cameraFix));
+    cameraFix.ext = true;
+    cameraFix.gpsFix = 4;
+    cameraFix.hdop = 11;
+    assert(nbt::car::positionUsableForCamera(cameraFix));
+    cameraFix.hdop = 80;
+    assert(!nbt::car::positionUsableForCamera(cameraFix));
+    cameraFix.hdop = 11;
+    cameraFix.gpsFix = 1;
+    assert(!nbt::car::positionUsableForCamera(cameraFix));
+
     testDecode();
     testFilter();
     testStatusDecode();

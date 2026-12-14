@@ -22,6 +22,8 @@ SPEEX := $(ROOT)/src/audio/speex.c
 
 # The guidance runtime (KombiNav selects the cluster driver).
 SRC_KOMBI_NAV := src/cluster/j29_client.cpp src/cluster/j29_display.cpp src/cluster/nav_core.cpp \
+                 src/cameras/camera_database.cpp \
+                 src/cameras/camera_tracker.cpp \
                  src/cluster/6wb/6wb_display.cpp src/cluster/hud6wa_display.cpp src/cluster/hud_terminal.cpp src/most/client.cpp tests/fake_dsi_client.cpp
 
 # Each test and the daemon sources it links (beyond its own .cpp).
@@ -60,6 +62,7 @@ SRC_test_radio_tile        :=
 SRC_test_pf_aa             :=
 SRC_test_bt_play           := src/audio/bt_play.cpp
 SRC_test_car_config        := src/sdr_builder.cpp
+SRC_test_camera_tracker    := src/cameras/camera_database.cpp src/cameras/camera_tracker.cpp
 SRC_test_car_gps           := src/car/geoid.cpp src/car/gps.cpp src/most/client.cpp tests/fake_dsi_client.cpp
 SRC_test_car_vehicle       := src/car/vehicle.cpp src/most/client.cpp tests/fake_dsi_client.cpp
 SRC_test_ccs_config        :=

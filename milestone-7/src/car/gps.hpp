@@ -468,6 +468,12 @@ private:
     bool badLogged_;
 };
 
+// Camera tracking can use a good extended fix while the separate receiver status is transient.
+// Для камер допускается качественная позиция при временной потере статуса приёмника.
+inline bool positionUsableForCamera(const CarFix& fix) {
+    return fix.ext && fix.gpsFix == 4 && fix.hdop > 0 && fix.hdop <= 25;
+}
+
 typedef void (*LocationCb)(const LocationFix& fix, void* user);
 typedef void (*SatellitesCb)(const SatelliteStatus& status, void* user);
 typedef void (*CompassCb)(int32_t bearingE6, void* user);
@@ -484,7 +490,7 @@ public:
     // Before the client's start(). accuracyOverrideE3 0: the accuracy comes from each fix's HDOP. False: the client has no
     // room for the route.
     bool attach(most::Client& client, uint32_t accuracyOverrideE3, LocationCb cb, SatellitesCb satCb, CompassCb compassCb,
-                void* user);
+                void* user, LocationCb cameraCb = NULL);
 
 private:
     static void fixTramp(const most::View& m, void* self);
@@ -503,7 +509,8 @@ private:
     uint32_t statusMs_;         // when the newest status changed
     int usableLogged_;          // -1 not yet, else the last positionUsable() result logged
     uint32_t accuracyOverrideE3_;
-    LocationCb cb_;
+    LocationCb cb_, cameraCb_;
+    bool cameraFallbackLogged_;
     SatellitesCb satCb_;
     CompassCb compassCb_;
     void* user_;
