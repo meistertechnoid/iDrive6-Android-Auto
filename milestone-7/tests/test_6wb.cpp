@@ -23,6 +23,7 @@ void captureLog(const char* line, void* user) {
 class TestPort : public Port {
 public:
     Batch batch;
+    std::vector<Batch> history;
     int followingBatches = 0;
     Status state = kReady;
     uint32_t generation = 1;
@@ -40,6 +41,7 @@ public:
         assert(next.calls.size() <= config.maxBatch);
         for (size_t i = 0; i < next.calls.size(); ++i) assert(callOk(next.calls[i], config.handles));
         if (next.slot == kSlotThen) ++followingBatches;
+        history.push_back(next);
         batch = next;
         return kQueued;
     }
@@ -71,6 +73,61 @@ public:
                sent(kSetVisibility, setVisibility(wb::ShieldB, false));
     }
 };
+
+void checkCameraWarnings() {
+    using namespace nbt;
+    TestPort primary, secondary;
+    Display6wb display(primary,false,readScrollSetting,k6wbHudF11,&secondary);
+    NavView v;
+    v.aa_type = 8; v.road = "South Road"; v.aa_unit = 1; v.dist_text = "700";
+    v.following.type = 7;
+    cameras::Alert a;
+    a.id = 4; a.metres = 250; a.range = 500; a.limit = 80;
+    for (int type=1; type<=5; ++type) {
+        a.type = type;
+        display.setCamera(a);
+        primary.history.clear();
+        assert(display.showManeuver(v,1,true,true)==ClusterDisplay::kOk);
+        assert(display.showingCamera());
+        assert(primary.history[0].label == "6wb camera");
+        assert(secondary.sent(kTextareaSetText,setText(0x1B,"700")));
+        assert(secondary.polygonsIn(0x1D,0x1E)==0);
+        if (type==1) {
+            assert(primary.history.size()==2);
+            assert(primary.polygonsIn(0x1D,0x1E)>0);
+            assert(primary.sent(kSetFillColor,setFillColor(0x1D,5)));
+            primary.batch=primary.history[0];
+            assert(primary.sent(kTextareaSetText,setText(0x1B,"250")));
+            assert(primary.sent(kTextareaSetText,setText(0x1C,"m")));
+            assert(primary.sent(kPotentiometerSetValue,setBarValue(0x35,128)));
+        }
+        assert(primary.polygonsIn(0x1F,0x20)>0);
+    }
+    a.limit=0;
+    display.setCamera(a);
+    assert(display.keepUp(v,2)==ClusterDisplay::kOk);
+    assert(primary.sent(kSetVisibility,setVisibility(0x1D,false)));
+    assert(primary.sent(kSetVisibility,setVisibility(0x1E,false)));
+    display.setCamera(cameras::Alert());
+    v.aa_type=7; v.dist_text="125"; v.road="New Road";
+    primary.history.clear();
+    assert(display.keepUp(v,3)==ClusterDisplay::kOk);
+    assert(!display.showingCamera());
+    assert(primary.polygonsIn(0x1D,0x1E)>0);
+    primary.batch=primary.history[0];
+    assert(primary.polygonsIn(0x1F,0x20)>0);
+    assert(primary.sent(kTextareaSetText,setText(0x1B,"125")));
+    assert(display.clear(NULL));
+    Display6wb f30(primary,false,readScrollSetting,k6wbHudF30);
+    primary.width=126; primary.height=77;
+    f30.setCamera(a);
+    assert(!f30.cameraActive());
+    primary.width=221; primary.height=158;
+    f30.setCamera(a);
+    assert(f30.showCameraOnly(4)==ClusterDisplay::kOk && f30.showingCamera());
+    assert(primary.sent(kTextareaSetText,setText(0x1B,"250")));
+    assert(f30.clear(NULL) && !f30.sentAny());
+}
 
 void checkFollowingManeuver() {
     TestPort port;
@@ -239,9 +296,22 @@ void checkTransition(Approach approach) {
     feed(0x8007, curPos(140, "140", 1, 15), 0.4);
     assert(port.sent(kTextareaSetText, setText(0x1B, "140")));
 
+    // Keep tracking AA during the warning. / Во время предупреждения продолжаем получать манёвры.
+    nbt::cameras::Alert camera;
+    camera.type=1; camera.limit=80; camera.metres=300;
+    display.setCamera(camera);
+    feed(0x8007, curPos(135, "135", 1, 15), 0.45);
+    assert(display.showingCamera());
     feed(0x8006, navState(7, "Common Road"), 0.5);
     feed(0x8007, curPos(130, "130", 1, 14), 0.6);
-    assert(core.current().road == "Common Road");
+    assert(core.current().road == "Common Road" && display.showingCamera());
+    display.setCamera(nbt::cameras::Alert());
+    const size_t start = port.history.size();
+    feed(0x8007, curPos(125, "125", 1, 14), 0.65);
+    assert(!display.showingCamera() && port.history.size()>start);
+    port.batch=port.history[start];
+    assert(port.polygonsIn(0x1F,0x20)>0);
+    assert(port.sent(kTextareaSetText,setText(0x1B,"125")));
     feed(0x8006, navState(8, "Common Road"), 0.7);
     assert(!port.sent(kTextareaSetText, setText(0x1A, "")));
     assert(!port.sent(kSetVisibility, setVisibility(0x1A, false)));
@@ -504,6 +574,7 @@ void checkArtwork() {
 }
 
 int main() {
+    checkTransition(kApproachDistance);
     checkTransition(kApproachOff);
     checkTransition(kApproachTime);
     checkTransition(kApproachIdrive);
@@ -513,6 +584,7 @@ int main() {
     checkBitmapRefusal();
     checkHudProjection();
     checkFollowingManeuver();
+    checkCameraWarnings();
     checkHudInstances();
     checkArtwork();
     puts("test_6wb OK");
