@@ -19,9 +19,10 @@ cluster only. Select the layout manually if needed. Off keeps cluster guidance.
 The first step in AA `0x8006` supplies the maneuver, street and lanes. A second step adds a small arrow.
 A new single-step message hides it. Position updates (`0x8007`) retain it. An unnamed street clears the text.
 The street window estimates glyph widths and advances every 0.5 s after a 1.5 s pause. Recognized route numbers
-move to a separate shield. Set `NBT_ROAD_COUNTRY` to RU, US, DE, IT, NO, SE, PL or ZA to disambiguate national routes.
+move to a separate shield. Set `NBT_ROAD_COUNTRY` to RU, US, DE, IT, NO, SE, PL, ZA or GB to disambiguate national routes.
 Polish DK and DW roads are recognized without it; A and S roads need `NBT_ROAD_COUNTRY=PL`.
 South African N, R and M routes need `NBT_ROAD_COUNTRY=ZA` (rounded rectangles: blue for N routes, green for R and M routes, Google Maps-style colours).
+UK M, A and B roads need `NBT_ROAD_COUNTRY=GB`: blue for motorways and A roads with motorway status such as A48(M), green with yellow numbers for A roads, white with black numbers for B roads. Without it, UK motorways match the Russian M rule.
 If the cluster refuses a bitmap, the number stays in the text. Factory guidance takes priority.
 
 ## Настройка
