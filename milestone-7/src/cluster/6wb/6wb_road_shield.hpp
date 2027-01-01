@@ -2,6 +2,7 @@
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #pragma once
 #include "cluster/road_shield_de.hpp"
+#include "cluster/road_shield_gb.hpp"
 #include "cluster/road_shield_it.hpp"
 #include "cluster/road_shield_no.hpp"
 #include "cluster/road_shield_pl.hpp"
@@ -16,10 +17,10 @@ inline signs::Shield streetShield(const std::string& road, const char* country) 
     static const CountryProfile profiles[] = {
         {"RU", russianShield}, {"US", usShield}, {"DE", deShield},
         {"IT", itShield}, {"NO", noShield}, {"SE", seShield}, {"PL", plShield},
-        {"ZA", zaShield}
+        {"ZA", zaShield}, {"GB", gbShield}
     };
     Shield shield = recognize(road, country, profiles, sizeof(profiles)/sizeof(*profiles));
-    if (shield.label.empty() && (!country || (strcmp(country, "US") != 0 && strcmp(country, "ZA") != 0))) {
+    if (shield.label.empty() && (!country || (strcmp(country, "US") != 0 && strcmp(country, "ZA") != 0 && strcmp(country, "GB") != 0))) {
         static const RouteRule european[] = {{"E", "E", 3, Rectangle, 0xff007541, false}};
         TextUnits text = textUnits(road, 255);
         for (size_t i = 0; i < text.size(); ++i)
